@@ -18,7 +18,14 @@ RUN apt-get update && apt-get install -y \
 # Set work directory
 WORKDIR /app
 
-# Install Python dependencies
+# Install heavy C++ biometric dependencies in a dedicated cached layer
+# Limit parallel C++ jobs to avoid OOM/swap thrashing in 4GB Docker VMs
+RUN CMAKE_BUILD_PARALLEL_LEVEL=2 pip install --no-cache-dir --user \
+    dlib==19.24.6 \
+    face_recognition_models==0.3.0 \
+    face-recognition==1.3.0
+
+# Install remaining Python dependencies
 COPY requirements.txt .
 RUN pip install --no-cache-dir --user -r requirements.txt
 
@@ -37,6 +44,7 @@ RUN apt-get update && apt-get install -y \
     libpng16-16 \
     libpng-dev \
     libjpeg-dev \
+    libwebp7 \
     && rm -rf /var/lib/apt/lists/*
 
 # Create app user

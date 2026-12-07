@@ -37,6 +37,7 @@ factory-boy==3.3.1
 
 # Essential only (no heavy biometric libs for CI)
 celery==5.3.4
+kombu==5.4.2
 cryptography==44.0.1
 Pillow==11.1.0
 numpy==2.2.3
