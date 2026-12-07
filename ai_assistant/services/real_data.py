@@ -55,19 +55,31 @@ def get_real_salary_data(employee_id: int, period: str) -> Dict[str, Any]:
                 work_date__month=month,
             ).order_by("work_date")
 
-        # Get work logs for the period
-        work_logs = WorkLog.objects.filter(
-            employee=employee,
-            check_in__year=year,
-            check_in__month=month,
-        )
+        # Get work logs for the period with detailed timing
+        if day:
+            # Specific day
+            work_logs = WorkLog.objects.filter(
+                employee=employee,
+                check_in__year=year,
+                check_in__month=month,
+                check_in__day=day,
+            ).order_by("check_in")
+        else:
+            # Full month
+            work_logs = WorkLog.objects.filter(
+                employee=employee,
+                check_in__year=year,
+                check_in__month=month,
+            ).order_by("check_in")
 
         # Aggregate data (using actual field names from DailyPayrollCalculation)
         aggregated = daily_calcs.aggregate(
             total_regular=Sum("regular_hours"),
             total_ot_125=Sum("overtime_hours_1"),  # First 2 hours OT (125%)
             total_ot_150=Sum("overtime_hours_2"),  # Beyond 2 hours OT (150%)
-            total_shabbat=Sum("sabbath_regular_hours"),  # Shabbat hours
+            total_premium_regular=Sum("premium_day_regular_hours"),  # Premium day hours at 150%
+            total_premium_ot_175=Sum("premium_day_overtime_hours_1"),  # Premium day OT 175%
+            total_premium_ot_200=Sum("premium_day_overtime_hours_2"),  # Premium day OT 200%
             total_night=Sum("night_hours"),
             total_base_pay=Sum("base_pay"),
             total_bonus_pay=Sum("bonus_pay"),
@@ -97,6 +109,15 @@ def get_real_salary_data(employee_id: int, period: str) -> Dict[str, Any]:
         # Get overtime details
         overtime_details = _get_overtime_details(daily_calcs, base_rate)
 
+        # Get raw work logs data for AI analysis
+        raw_work_logs = _format_work_logs_raw(work_logs)
+
+        # Get Shabbat timing information
+        shabbat_info = _get_shabbat_info(year, month, day)
+
+        # Get holiday information
+        holiday_info = _get_holiday_info(year, month, day)
+
         return {
             "employee_info": {
                 "id": employee.id,
@@ -105,12 +126,17 @@ def get_real_salary_data(employee_id: int, period: str) -> Dict[str, Any]:
                 "calculation_type": calculation_type,
             },
             "period": period,
+            "raw_work_logs": raw_work_logs,
+            "shabbat_info": shabbat_info,
+            "holiday_info": holiday_info,
             "summary": {
                 "total_hours_worked": _sum_hours(aggregated),
                 "regular_hours": aggregated.get("total_regular") or Decimal("0"),
                 "overtime_125_hours": aggregated.get("total_ot_125") or Decimal("0"),
                 "overtime_150_hours": aggregated.get("total_ot_150") or Decimal("0"),
-                "shabbat_hours": aggregated.get("total_shabbat") or Decimal("0"),
+                "premium_day_regular_hours": aggregated.get("total_premium_regular") or Decimal("0"),
+                "premium_day_overtime_175_hours": aggregated.get("total_premium_ot_175") or Decimal("0"),
+                "premium_day_overtime_200_hours": aggregated.get("total_premium_ot_200") or Decimal("0"),
                 "night_hours": aggregated.get("total_night") or Decimal("0"),
             },
             "rates": {
@@ -204,7 +230,15 @@ def _parse_period(period: str) -> tuple[int, int, Optional[int]]:
 def _sum_hours(aggregated: dict) -> Decimal:
     """Sum all hour types."""
     total = Decimal("0")
-    for key in ["total_regular", "total_ot_125", "total_ot_150", "total_shabbat"]:
+    hour_keys = [
+        "total_regular",
+        "total_ot_125",
+        "total_ot_150",
+        "total_premium_regular",
+        "total_premium_ot_175",
+        "total_premium_ot_200",
+    ]
+    for key in hour_keys:
         if aggregated.get(key):
             total += aggregated[key]
     return total
@@ -223,16 +257,16 @@ def _get_work_days_in_month(year: int, month: int) -> int:
 
 
 def _get_shabbat_details(daily_calcs) -> Dict[str, Any]:
-    """Get Shabbat work details."""
-    shabbat_days = daily_calcs.filter(sabbath_regular_hours__gt=0)
+    """Get premium day work details (Sabbath OR Holiday)."""
+    premium_days = daily_calcs.filter(premium_day_regular_hours__gt=0)
 
-    if not shabbat_days.exists():
-        return {"worked": False, "message": "No Shabbat work in this period"}
+    if not premium_days.exists():
+        return {"worked": False, "message": "No premium day work in this period"}
 
-    total_hours = sum(d.sabbath_regular_hours or 0 for d in shabbat_days)
-    total_pay = sum(d.bonus_pay or 0 for d in shabbat_days)
+    total_hours = sum(d.premium_day_regular_hours or 0 for d in premium_days)
+    total_pay = sum(d.bonus_pay or 0 for d in premium_days)
 
-    dates = [d.work_date.strftime("%Y-%m-%d") for d in shabbat_days]
+    dates = [d.work_date.strftime("%Y-%m-%d") for d in premium_days]
 
     return {
         "worked": True,
@@ -240,7 +274,7 @@ def _get_shabbat_details(daily_calcs) -> Dict[str, Any]:
         "total_hours": float(total_hours),
         "total_pay": float(total_pay),
         "multiplier": "x1.50",
-        "reason": "Standard Shabbat premium per Israeli labor law",
+        "reason": "Premium day (Sabbath/Holiday) premium per Israeli labor law",
     }
 
 
@@ -273,7 +307,9 @@ def _get_daily_breakdown(daily_calcs) -> list:
                 "regular_hours": float(calc.regular_hours or 0),
                 "overtime_125": float(calc.overtime_hours_1 or 0),
                 "overtime_150": float(calc.overtime_hours_2 or 0),
-                "shabbat_hours": float(calc.sabbath_regular_hours or 0),
+                "premium_day_regular_hours": float(calc.premium_day_regular_hours or 0),
+                "premium_day_overtime_175": float(calc.premium_day_overtime_hours_1 or 0),
+                "premium_day_overtime_200": float(calc.premium_day_overtime_hours_2 or 0),
                 "is_holiday": calc.is_holiday,
                 "is_sabbath": calc.is_sabbath,
                 "base_pay": float(calc.base_pay or 0),
@@ -282,6 +318,216 @@ def _get_daily_breakdown(daily_calcs) -> list:
             }
         )
     return breakdown
+
+
+def _get_shabbat_info(year: int, month: int, day: Optional[int] = None) -> Dict[str, Any]:
+    """
+    Get Shabbat timing information for the period.
+
+    Returns dict with Shabbat dates and their start/end times in Israel timezone.
+    """
+    from integrations.models import Holiday
+    from django.utils import timezone
+    import zoneinfo
+
+    # Israel timezone
+    israel_tz = zoneinfo.ZoneInfo("Asia/Jerusalem")
+
+    # Get all Shabbat dates in the period
+    if day:
+        # Specific day
+        shabbat_dates = Holiday.objects.filter(
+            date__year=year,
+            date__month=month,
+            date__day=day,
+            is_shabbat=True,
+        )
+    else:
+        # Full month
+        shabbat_dates = Holiday.objects.filter(
+            date__year=year,
+            date__month=month,
+            is_shabbat=True,
+        )
+
+    shabbat_info = {}
+    for shabbat in shabbat_dates:
+        date_str = shabbat.date.strftime("%Y-%m-%d")
+
+        # Convert times to Israel timezone
+        start_time_str = None
+        end_time_str = None
+
+        if shabbat.start_time:
+            # Convert to Israel timezone if it has timezone info
+            if timezone.is_aware(shabbat.start_time):
+                start_time_israel = shabbat.start_time.astimezone(israel_tz)
+            else:
+                # Assume it's already in Israel timezone
+                start_time_israel = shabbat.start_time.replace(tzinfo=israel_tz)
+            start_time_str = start_time_israel.isoformat()
+
+        if shabbat.end_time:
+            # Convert to Israel timezone if it has timezone info
+            if timezone.is_aware(shabbat.end_time):
+                end_time_israel = shabbat.end_time.astimezone(israel_tz)
+            else:
+                # Assume it's already in Israel timezone
+                end_time_israel = shabbat.end_time.replace(tzinfo=israel_tz)
+            end_time_str = end_time_israel.isoformat()
+
+        shabbat_info[date_str] = {
+            "date": date_str,
+            "name": shabbat.name,
+            "start_time": start_time_str,
+            "end_time": end_time_str,
+        }
+
+    return shabbat_info
+
+
+def _get_holiday_info(year: int, month: int, day: Optional[int] = None) -> Dict[str, Any]:
+    """
+    Get holiday information for the period.
+
+    Returns dict with holiday dates and their start/end times in Israel timezone.
+    Excludes Shabbat (weekly sabbath) and returns only actual holidays.
+    """
+    from integrations.models import Holiday
+    from django.utils import timezone
+    import zoneinfo
+
+    # Israel timezone
+    israel_tz = zoneinfo.ZoneInfo("Asia/Jerusalem")
+
+    # Get all holidays in the period (excluding weekly Shabbat)
+    if day:
+        # Specific day
+        holiday_dates = Holiday.objects.filter(
+            date__year=year,
+            date__month=month,
+            date__day=day,
+            is_shabbat=False,  # Exclude weekly Shabbat, get only holidays
+        )
+    else:
+        # Full month
+        holiday_dates = Holiday.objects.filter(
+            date__year=year,
+            date__month=month,
+            is_shabbat=False,  # Exclude weekly Shabbat, get only holidays
+        )
+
+    holiday_info = {}
+    for holiday in holiday_dates:
+        date_str = holiday.date.strftime("%Y-%m-%d")
+
+        # Convert times to Israel timezone
+        start_time_str = None
+        end_time_str = None
+
+        if holiday.start_time:
+            # Convert to Israel timezone if it has timezone info
+            if timezone.is_aware(holiday.start_time):
+                start_time_israel = holiday.start_time.astimezone(israel_tz)
+            else:
+                # Assume it's already in Israel timezone
+                start_time_israel = holiday.start_time.replace(tzinfo=israel_tz)
+            start_time_str = start_time_israel.isoformat()
+
+        if holiday.end_time:
+            # Convert to Israel timezone if it has timezone info
+            if timezone.is_aware(holiday.end_time):
+                end_time_israel = holiday.end_time.astimezone(israel_tz)
+            else:
+                # Assume it's already in Israel timezone
+                end_time_israel = holiday.end_time.replace(tzinfo=israel_tz)
+            end_time_str = end_time_israel.isoformat()
+
+        holiday_info[date_str] = {
+            "date": date_str,
+            "name": holiday.name,
+            "start_time": start_time_str,
+            "end_time": end_time_str,
+            "is_major_holiday": True,  # All non-Shabbat entries are major holidays
+        }
+
+    return holiday_info
+
+
+def _format_work_logs_raw(work_logs) -> list:
+    """
+    Format WorkLog records as raw data for AI to analyze.
+
+    Returns list of work logs with check_in, check_out in Israel timezone,
+    enriched with holiday/sabbath information from DailyPayrollCalculation.
+    """
+    from django.utils import timezone
+    import zoneinfo
+    from payroll.models import DailyPayrollCalculation
+
+    # Israel timezone
+    israel_tz = zoneinfo.ZoneInfo("Asia/Jerusalem")
+
+    raw_logs = []
+    for log in work_logs:
+        # Convert to Israel timezone
+        check_in_israel = log.check_in
+        if timezone.is_aware(log.check_in):
+            check_in_israel = log.check_in.astimezone(israel_tz)
+        else:
+            check_in_israel = log.check_in.replace(tzinfo=israel_tz)
+
+        check_out_israel = None
+        if log.check_out:
+            if timezone.is_aware(log.check_out):
+                check_out_israel = log.check_out.astimezone(israel_tz)
+            else:
+                check_out_israel = log.check_out.replace(tzinfo=israel_tz)
+
+        # Calculate hours worked (excluding breaks)
+        if log.check_out:
+            total_seconds = (log.check_out - log.check_in).total_seconds()
+            hours_worked = (total_seconds / 3600) - (log.break_minutes / 60)
+        else:
+            hours_worked = None
+
+        # Get holiday/sabbath info from DailyPayrollCalculation
+        work_date = check_in_israel.date()
+        daily_calc = DailyPayrollCalculation.objects.filter(
+            employee_id=log.employee_id,
+            work_date=work_date
+        ).first()
+
+        is_holiday = False
+        is_sabbath = False
+        holiday_name = None
+        premium_day_regular_hours = 0
+        premium_day_overtime_hours_1 = 0
+
+        if daily_calc:
+            is_holiday = daily_calc.is_holiday
+            is_sabbath = daily_calc.is_sabbath
+            holiday_name = daily_calc.holiday_name
+            premium_day_regular_hours = float(daily_calc.premium_day_regular_hours or 0)
+            premium_day_overtime_hours_1 = float(daily_calc.premium_day_overtime_hours_1 or 0)
+
+        raw_logs.append({
+            "id": log.id,
+            "date": work_date.strftime("%Y-%m-%d"),
+            "check_in": check_in_israel.isoformat(),
+            "check_out": check_out_israel.isoformat() if check_out_israel else None,
+            "break_minutes": log.break_minutes,
+            "hours_worked": float(hours_worked) if hours_worked else None,
+            "notes": log.notes if log.notes else None,
+            # Holiday/Sabbath information from DailyPayrollCalculation
+            "is_holiday": is_holiday,
+            "is_sabbath": is_sabbath,
+            "holiday_name": holiday_name,
+            "premium_day_regular_hours": premium_day_regular_hours,
+            "premium_day_overtime_hours_1": premium_day_overtime_hours_1,
+        })
+
+    return raw_logs
 
 
 def _get_error_response(employee_id: int, period: str, error: str) -> Dict[str, Any]:

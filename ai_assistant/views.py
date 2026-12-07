@@ -213,4 +213,46 @@ def test_page(request):
 
     GET /api/v1/ai-assistant/test/
     """
-    return render(request, "ai_assistant/test.html")
+    from users.models import Employee
+    from rest_framework.authtoken.models import Token
+
+    # Get all active employees with their salary info
+    employees = (
+        Employee.objects.filter(is_active=True)
+        .select_related("user")
+        .prefetch_related("salaries")
+    )
+
+    # Build employee data with tokens
+    employee_data = []
+    for emp in employees:
+        # Get or create token
+        token, _ = Token.objects.get_or_create(user=emp.user)
+
+        # Get salary info
+        salary = emp.salaries.filter(is_active=True).first()
+        if salary:
+            if salary.calculation_type == "hourly":
+                rate_display = f"{salary.hourly_rate} NIS/hr"
+                calc_type = "Hourly"
+            else:
+                rate_display = f"{salary.base_salary} NIS/mo"
+                calc_type = "Monthly"
+        else:
+            rate_display = "No salary"
+            calc_type = "Unknown"
+
+        employee_data.append(
+            {
+                "id": emp.id,
+                "name": f"{emp.first_name} {emp.last_name}",
+                "calculation_type": calc_type,
+                "rate_display": rate_display,
+                "token": token.key,
+            }
+        )
+
+    # Sort by name
+    employee_data.sort(key=lambda x: x["name"])
+
+    return render(request, "ai_assistant/test.html", {"employees": employee_data})
