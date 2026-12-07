@@ -723,14 +723,15 @@ class PayrollService:
                     overtime_hours_2=daily_shift.get(
                         "overtime_150_hours", Decimal("0")
                     ),
-                    sabbath_regular_hours=daily_shift.get(
-                        "sabbath_regular_hours", Decimal("0")
+                    # Premium day hours (Sabbath OR Holiday)
+                    premium_day_regular_hours=daily_shift.get(
+                        "premium_day_regular_hours", Decimal("0")
                     ),
-                    sabbath_overtime_hours_1=daily_shift.get(
-                        "sabbath_overtime_175_hours", Decimal("0")
+                    premium_day_overtime_hours_1=daily_shift.get(
+                        "premium_day_overtime_175_hours", Decimal("0")
                     ),
-                    sabbath_overtime_hours_2=daily_shift.get(
-                        "sabbath_overtime_200_hours", Decimal("0")
+                    premium_day_overtime_hours_2=daily_shift.get(
+                        "premium_day_overtime_200_hours", Decimal("0")
                     ),
                     night_hours=daily_shift.get("night_shift_hours", Decimal("0")),
                     # Payment breakdown
@@ -763,11 +764,12 @@ class PayrollService:
                         else daily_shift.get("overtime_150_pay", Decimal("0"))
                         * Decimal("0.333")
                     ),
-                    bonus_sabbath_overtime_pay_1=daily_shift.get(
-                        "sabbath_overtime_175_pay", Decimal("0")
+                    # Premium day overtime payments (Sabbath OR Holiday)
+                    bonus_premium_day_overtime_pay_1=daily_shift.get(
+                        "premium_day_overtime_175_pay", Decimal("0")
                     ),
-                    bonus_sabbath_overtime_pay_2=daily_shift.get(
-                        "sabbath_overtime_200_pay", Decimal("0")
+                    bonus_premium_day_overtime_pay_2=daily_shift.get(
+                        "premium_day_overtime_200_pay", Decimal("0")
                     ),
                     # Aggregated payment fields
                     base_pay=daily_shift.get("base_pay", Decimal("0")),
