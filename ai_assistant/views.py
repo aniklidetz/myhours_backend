@@ -12,6 +12,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from django.conf import settings
+from django.http import HttpResponseNotFound
 from django.shortcuts import render
 
 from .services.bedrock_api_service import invoke_ai_explainer_lambda
@@ -162,14 +164,10 @@ class SalaryExplanationView(APIView):
             if employee:
                 return employee.id
         except Exception:
-            pass
+            logger.exception("Error resolving Employee for user %s", user.id)
 
-        # Fallback for MVP: use user.id
-        # This allows testing without full Employee setup
-        logger.warning(
-            f"No Employee found for user {user.id}, using user.id as fallback"
-        )
-        return user.id
+        logger.warning("No Employee profile found for user %s", user.id)
+        return None
 
 
 class SalaryExplanationHealthView(APIView):
@@ -209,16 +207,19 @@ class SalaryExplanationHealthView(APIView):
 
 def test_page(request):
     """
-    Test page for AI Assistant demo.
+    Test page for AI Assistant demo (development only).
 
     GET /api/v1/ai-assistant/test/
     """
-    from users.models import Employee
-    from rest_framework.authtoken.models import Token
+    if not settings.DEBUG:
+        return HttpResponseNotFound("AI Assistant test page is only available in DEBUG mode.")
 
-    # Get all active employees with their salary info
+    from rest_framework.authtoken.models import Token
+    from users.models import Employee
+
+    # Get all active employees with a linked Django user and their salary info
     employees = (
-        Employee.objects.filter(is_active=True)
+        Employee.objects.filter(is_active=True, user__isnull=False)
         .select_related("user")
         .prefetch_related("salaries")
     )

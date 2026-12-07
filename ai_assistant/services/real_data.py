@@ -6,7 +6,7 @@ for AI explanations.
 """
 
 import logging
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Dict, Optional
 
@@ -245,15 +245,21 @@ def _sum_hours(aggregated: dict) -> Decimal:
 
 
 def _get_work_days_in_month(year: int, month: int) -> int:
-    """Get number of work days (excluding weekends) in a month."""
-    import calendar
+    """Get number of Israeli working days (Sun-Thu, excluding holidays/Shabbat) in a month."""
+    try:
+        from payroll.services.payroll_utils import PayrollUtils
 
-    cal = calendar.Calendar()
-    work_days = 0
-    for day in cal.itermonthdays2(year, month):
-        if day[0] != 0 and day[1] < 5:  # Not weekend (Mon-Fri)
-            work_days += 1
-    return work_days
+        return PayrollUtils.get_working_days_in_month(year, month)
+    except Exception:
+        import calendar
+
+        cal = calendar.Calendar()
+        # Israeli workweek: Sunday (6) through Thursday (3)
+        return sum(
+            1
+            for day_num, weekday in cal.itermonthdays2(year, month)
+            if day_num != 0 and weekday in (6, 0, 1, 2, 3)
+        )
 
 
 def _get_shabbat_details(daily_calcs) -> Dict[str, Any]:
@@ -335,11 +341,10 @@ def _get_shabbat_info(year: int, month: int, day: Optional[int] = None) -> Dict[
 
     # Get all Shabbat dates in the period
     if day:
-        # Specific day
+        # Use a ±1 day window so Friday evening shifts see Saturday's Shabbat entry
+        target_date = date(year, month, day)
         shabbat_dates = Holiday.objects.filter(
-            date__year=year,
-            date__month=month,
-            date__day=day,
+            date__range=(target_date - timedelta(days=1), target_date + timedelta(days=1)),
             is_shabbat=True,
         )
     else:
@@ -468,8 +473,35 @@ def _format_work_logs_raw(work_logs) -> list:
     # Israel timezone
     israel_tz = zoneinfo.ZoneInfo("Asia/Jerusalem")
 
+    work_logs_list = list(work_logs)
+    if not work_logs_list:
+        return []
+
+    # Batch-fetch DailyPayrollCalculation records to avoid N+1 queries
+    worklog_ids = [log.id for log in work_logs_list]
+    employee_id = work_logs_list[0].employee_id
+    work_dates = set()
+    for log in work_logs_list:
+        ci = (
+            log.check_in.astimezone(israel_tz)
+            if timezone.is_aware(log.check_in)
+            else log.check_in.replace(tzinfo=israel_tz)
+        )
+        work_dates.add(ci.date())
+
+    calcs_by_worklog = {
+        calc.worklog_id: calc
+        for calc in DailyPayrollCalculation.objects.filter(worklog_id__in=worklog_ids)
+        if calc.worklog_id is not None
+    }
+    calcs_by_date = {}
+    for calc in DailyPayrollCalculation.objects.filter(
+        employee_id=employee_id, work_date__in=work_dates
+    ):
+        calcs_by_date.setdefault(calc.work_date, calc)
+
     raw_logs = []
-    for log in work_logs:
+    for log in work_logs_list:
         # Convert to Israel timezone
         check_in_israel = log.check_in
         if timezone.is_aware(log.check_in):
@@ -491,18 +523,16 @@ def _format_work_logs_raw(work_logs) -> list:
         else:
             hours_worked = None
 
-        # Get holiday/sabbath info from DailyPayrollCalculation
+        # Prefer exact worklog match, fall back to work_date summary record
         work_date = check_in_israel.date()
-        daily_calc = DailyPayrollCalculation.objects.filter(
-            employee_id=log.employee_id,
-            work_date=work_date
-        ).first()
+        daily_calc = calcs_by_worklog.get(log.id) or calcs_by_date.get(work_date)
 
         is_holiday = False
         is_sabbath = False
         holiday_name = None
-        premium_day_regular_hours = 0
-        premium_day_overtime_hours_1 = 0
+        premium_day_regular_hours = 0.0
+        premium_day_overtime_hours_1 = 0.0
+        premium_day_overtime_hours_2 = 0.0
 
         if daily_calc:
             is_holiday = daily_calc.is_holiday
@@ -510,6 +540,7 @@ def _format_work_logs_raw(work_logs) -> list:
             holiday_name = daily_calc.holiday_name
             premium_day_regular_hours = float(daily_calc.premium_day_regular_hours or 0)
             premium_day_overtime_hours_1 = float(daily_calc.premium_day_overtime_hours_1 or 0)
+            premium_day_overtime_hours_2 = float(daily_calc.premium_day_overtime_hours_2 or 0)
 
         raw_logs.append({
             "id": log.id,
@@ -517,7 +548,7 @@ def _format_work_logs_raw(work_logs) -> list:
             "check_in": check_in_israel.isoformat(),
             "check_out": check_out_israel.isoformat() if check_out_israel else None,
             "break_minutes": log.break_minutes,
-            "hours_worked": float(hours_worked) if hours_worked else None,
+            "hours_worked": float(hours_worked) if hours_worked is not None else None,
             "notes": log.notes if log.notes else None,
             # Holiday/Sabbath information from DailyPayrollCalculation
             "is_holiday": is_holiday,
@@ -525,6 +556,7 @@ def _format_work_logs_raw(work_logs) -> list:
             "holiday_name": holiday_name,
             "premium_day_regular_hours": premium_day_regular_hours,
             "premium_day_overtime_hours_1": premium_day_overtime_hours_1,
+            "premium_day_overtime_hours_2": premium_day_overtime_hours_2,
         })
 
     return raw_logs
