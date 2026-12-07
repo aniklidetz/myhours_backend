@@ -570,9 +570,9 @@ class DailyPayrollCalculation(models.Model):
             self.regular_hours
             + self.overtime_hours_1
             + self.overtime_hours_2
-            + self.sabbath_regular_hours
-            + self.sabbath_overtime_hours_1
-            + self.sabbath_overtime_hours_2
+            + self.premium_day_regular_hours
+            + self.premium_day_overtime_hours_1
+            + self.premium_day_overtime_hours_2
         )
 
 

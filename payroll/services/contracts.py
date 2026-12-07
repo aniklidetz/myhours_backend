@@ -47,6 +47,14 @@ class PayrollBreakdown(TypedDict, total=False):
     sabbath_overtime_200_hours: float
     sabbath_overtime_200_pay: float
 
+    # Unified premium day breakdown (Sabbath OR Holiday)
+    premium_day_regular_hours: float
+    premium_day_regular_pay: float
+    premium_day_overtime_175_hours: float
+    premium_day_overtime_175_pay: float
+    premium_day_overtime_200_hours: float
+    premium_day_overtime_200_pay: float
+
     # Night shift differentials
     night_shift_hours: float
     night_shift_rate: float
@@ -352,13 +360,25 @@ def create_empty_breakdown() -> dict:
         "premium_day_overtime_175_pay": Decimal("0"),
         "premium_day_overtime_200_hours": Decimal("0"),
         "premium_day_overtime_200_pay": Decimal("0"),
-        # Legacy compatibility aliases (for old code that still uses these)
+        # Separate Sabbath and Holiday tracking (for accurate flags, PayrollResult, and legacy compatibility)
         "sabbath_hours": Decimal("0"),
         "sabbath_rate": Decimal("0"),
         "sabbath_pay": Decimal("0"),
+        "sabbath_regular_hours": Decimal("0"),
+        "sabbath_regular_pay": Decimal("0"),
+        "sabbath_overtime_175_hours": Decimal("0"),
+        "sabbath_overtime_175_pay": Decimal("0"),
+        "sabbath_overtime_200_hours": Decimal("0"),
+        "sabbath_overtime_200_pay": Decimal("0"),
         "holiday_hours": Decimal("0"),
         "holiday_rate": Decimal("0"),
         "holiday_pay": Decimal("0"),
+        "holiday_regular_hours": Decimal("0"),
+        "holiday_regular_pay": Decimal("0"),
+        "holiday_overtime_175_hours": Decimal("0"),
+        "holiday_overtime_175_pay": Decimal("0"),
+        "holiday_overtime_200_hours": Decimal("0"),
+        "holiday_overtime_200_pay": Decimal("0"),
         # Night shift differentials (diagnostic)
         "night_shift_hours": Decimal("0"),
         "night_shift_rate": Decimal("0"),

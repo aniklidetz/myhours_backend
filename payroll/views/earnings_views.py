@@ -449,10 +449,12 @@ def backward_compatible_earnings(request):
                     },
                     "special_days": {
                         "sabbath_regular_hours": detailed_breakdown.get(
-                            "sabbath_regular_hours", 0
+                            "sabbath_regular_hours",
+                            detailed_breakdown.get("premium_day_regular_hours", 0),
                         ),
                         "sabbath_regular_pay": detailed_breakdown.get(
-                            "sabbath_regular_pay", 0
+                            "sabbath_regular_pay",
+                            detailed_breakdown.get("premium_day_regular_pay", 0),
                         ),
                         "sabbath_overtime_hours": detailed_breakdown.get(
                             "sabbath_overtime_hours", 0
