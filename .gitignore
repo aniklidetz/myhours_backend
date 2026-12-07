@@ -82,8 +82,10 @@ local_settings.py
 # Logs directory
 logs/
 
-# Archive directory with cleaned files
+# Archive directory with cleaned files (keep docs/archive/ tracked)
 archive/
+!docs/archive/
+!docs/archive/**
 
 # Backups directory
 backups/

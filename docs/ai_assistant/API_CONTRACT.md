@@ -48,31 +48,18 @@ Employee personal and employment details.
 {
     "id": 13,
     "name": "Yosef Abramov",
-    "email": "yosef.abramov@test.com",
-    "role": "employee",
     "employment_type": "hourly",
-    "is_active": true,
-    "salary_info": {
-        "calculation_type": "hourly",
-        "hourly_rate": 120.00,
-        "base_salary": null,
-        "currency": "ILS"
-    }
+    "calculation_type": "hourly"
 }
 ```
 
 **Fields:**
 - `id` - Employee database ID
 - `name` - Full name (first + last)
-- `email` - Email address
-- `role` - Employee role (employee, manager, accountant, admin, hr, project_manager)
-- `employment_type` - Employment type (hourly, full_time, part_time, contract)
-- `is_active` - Whether employee is currently active
-- `salary_info` - Active salary configuration
-  - `calculation_type` - How salary is calculated (hourly, monthly, project)
-  - `hourly_rate` - Hourly pay rate (for hourly employees)
-  - `base_salary` - Monthly base salary (for monthly employees)
-  - `currency` - Currency code (ILS, USD, EUR)
+- `employment_type` - Employment type (`hourly`, `full_time`, `part_time`, `contract`)
+- `calculation_type` - Active salary calculation type (`hourly`, `monthly`, `project`)
+
+Note: Detailed rate fields (`hourly_rate`, `monthly_salary`, overtime rates) are returned in the top-level `rates` dictionary.
 
 ---
 
@@ -106,7 +93,8 @@ List of work shifts with enriched data from DailyPayrollCalculation.
         "is_sabbath": false,
         "holiday_name": "Start of Sukkot I",
         "premium_day_regular_hours": 7.0,
-        "premium_day_overtime_hours_1": 1.0
+        "premium_day_overtime_hours_1": 1.0,
+        "premium_day_overtime_hours_2": 0.0
     }
 ]
 ```
@@ -124,10 +112,11 @@ List of work shifts with enriched data from DailyPayrollCalculation.
 - `holiday_name` - Name of holiday if applicable (string or null)
 - `premium_day_regular_hours` - Regular hours on premium day at 150% (float)
 - `premium_day_overtime_hours_1` - First 2 OT hours on premium day at 175% (float)
+- `premium_day_overtime_hours_2` - Additional OT hours on premium day at 200% (float)
 
 **Important Notes:**
 1. All times are in Israeli timezone (Asia/Jerusalem, UTC+2 or UTC+3)
-2. Premium day hours are only present when `is_holiday=true` or `is_sabbath=true`
+2. Matched to `DailyPayrollCalculation` in batch by `worklog_id` (falling back to `work_date` for legacy summary records) to avoid N+1 queries
 3. Multiple shifts can exist for the same date
 4. `is_holiday` and `is_sabbath` are mutually exclusive in most cases, but both use the same payment multipliers
 
@@ -166,6 +155,7 @@ Sabbath (Saturday) timing information for the period.
 1. Sabbath runs from Friday evening to Saturday evening
 2. Times are calculated based on sunset in Jerusalem
 3. All times are in Israeli timezone
+4. For single-day queries (`YYYY-MM-DD`), a `±1 day` window is used so Friday evening shifts receive Saturday's Shabbat record
 
 ---
 

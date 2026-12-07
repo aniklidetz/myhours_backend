@@ -364,18 +364,18 @@ To verify calculations:
 
 ## API Endpoints
 
-The AI Assistant does not expose direct HTTP endpoints. It is accessed through:
+The AI Assistant exposes REST endpoints under `/api/v1/ai-assistant/` and internal data helpers:
 
-1. **Internal Django function:**
+1. **HTTP Endpoints (`ai_assistant/urls.py`):**
+   - `POST /api/v1/ai-assistant/explain/` — Authenticated endpoint returning a natural language salary explanation for the logged-in employee. Returns `404` if the user has no linked `Employee` profile.
+   - `GET /api/v1/ai-assistant/health/` — Public health check endpoint.
+   - `GET /api/v1/ai-assistant/test/` — Interactive local demo page (**DEBUG mode only**; returns `404` when `DEBUG=False` so auth tokens are never exposed in production).
+
+2. **Internal Django function:**
    ```python
    from ai_assistant.services.real_data import get_real_salary_data
    data = get_real_salary_data(employee_id, period)
    ```
-
-2. **Lambda function API:**
-   - Deployed to AWS Lambda
-   - Triggered by frontend requests
-   - Calls Django internal API
 
 ## Performance Considerations
 
@@ -436,11 +436,11 @@ For questions or issues:
 
 ## Version Information
 
-- Documentation version: 1.0
-- Last updated: January 2025
+- Documentation version: 1.1
+- Last updated: December 2026
 - MyHours version: 2.0
-- Django version: 4.x
-- Python version: 3.11+
+- Django version: 5.1.12
+- Python version: 3.11+ / 3.13
 
 ## License
 

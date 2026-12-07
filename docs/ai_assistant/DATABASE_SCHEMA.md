@@ -197,8 +197,11 @@ Night shift hours:
 Base pay components:
 - `base_regular_pay` - Payment for regular hours (DecimalField, 10,2)
 - `base_pay` - Total base payment (DecimalField, 12,2)
-  - For hourly: regular_hours * hourly_rate
-  - For monthly: proportional salary
+  - For hourly: `regular_pay + premium_day_regular_pay`
+  - For monthly: proportional monthly salary (`(hours / 182) * base_salary`)
+
+Computed property:
+- `total_hours` - `regular_hours + overtime_hours_1 + overtime_hours_2 + premium_day_regular_hours + premium_day_overtime_hours_1 + premium_day_overtime_hours_2`
 
 Bonus pay components:
 - `bonus_overtime_pay_1` - Payment for first 2 OT hours at 125% (DecimalField, 10,2)
