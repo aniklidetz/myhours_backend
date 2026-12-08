@@ -103,7 +103,7 @@ echo "================================"
 echo -e "${BLUE}🧪 Running: Python Code Style Check${NC}"
 if ./venv/bin/flake8 --version > /dev/null 2>&1; then
     # Run flake8 but don't fail the script on warnings
-    ./venv/bin/flake8 payroll/views.py users/models.py core/tasks.py --select=F401,F841 --show-source || true
+    ./venv/bin/flake8 payroll/views/ users/models.py core/tasks.py --select=F401,F841 --show-source || true
     echo -e "${GREEN}✅ PASSED: Code Style Check (warnings are informational only)${NC}"
 else
     echo -e "${YELLOW}⚠️  flake8 not available, skipping code style check${NC}"

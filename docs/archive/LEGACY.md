@@ -8,7 +8,6 @@ This file tracks archived historical reports, superseded drafts, and remaining l
 
 | Area | Item | Status / Replacement |
 |------|------|----------------------|
-| `payroll` | `payroll/views.py` (monolith) | Superseded by modular `payroll/views/` package (`payroll_list_views`, `earnings_views`, `calculation_views`, `analytics_views`). Kept temporarily for backward compatibility. |
 | `payroll` | `DailyPayrollCalculation.total_pay` | Deprecated in favor of `total_gross_pay` (`base_pay + bonus_pay`). |
 | `payroll` | `DailyPayrollCalculation.sabbath_*` / `bonus_sabbath_overtime_pay_*` | Renamed in migration `0021_rename_sabbath_to_premium_day.py` to unified `premium_day_*` / `bonus_premium_day_overtime_pay_*` fields (distinguished via `is_sabbath` and `is_holiday`). |
 | `payroll` | `PayrollBreakdown` `sabbath_*` & `holiday_*` keys | Maintained alongside `premium_day_*` for API/frontend (`frontend2`) backward compatibility. |
@@ -26,6 +25,26 @@ The following temporary November 2025 drafts described an abandoned design with 
 - `STEP4_COMPLETE.md`
 
 Current canonical documentation for the unified schema is in [`docs/ai_assistant/`](../ai_assistant/README.md).
+
+---
+
+## 2a. Removed Dead Code (Legacy Cleanup, Stage 1 — December 2026)
+
+| Removed file | Reason |
+|--------------|--------|
+| `payroll/views.py` (1761 lines) | Unreachable monolith: the `payroll/views/` package always shadows it on import (0% coverage). |
+| `core/tasks_idempotent_examples.py` | Example Celery tasks, never imported or scheduled. |
+| `myhours/redis_settings.py` | Unused cache config helpers; caching is configured in `settings.py`. |
+| `biometrics/exceptions.py` | Unused duplicate; `BiometricServiceError` lives in `biometrics/services/enhanced_biometric_service.py`. |
+| `test_ai_raw_data.py` (repo root) | Manual script replaced by `ai_assistant/tests.py`. |
+| `biometrics/services/biometrics.py` (`BiometricService`) | Legacy layer on the old `face_encodings` collection. Called only by `FaceRecognitionService`; crashed with real pymongo 4 (`if not collection` → `NotImplementedError`). |
+| `biometrics/services/face_recognition_service.py` | Legacy OpenCV Haar recognizer, not used by any view. Live biometrics: `face_processor` → `enhanced_biometric_service` → `mongodb_repository` (`face_embeddings`). |
+| `payroll/views/payroll_list_views.py::_legacy_payroll_calculation` | Broken fallback (treated a list as a QuerySet) that silently returned an empty payroll. Replaced by an explicit `503` response. |
+| `payroll/views/earnings_views.py::_calculate_hourly_daily_earnings` | Dead helper with its own outdated Sabbath math; called only by tests. |
+
+Removed tests of the deleted code: `biometrics/tests/test_biometric_service.py`, `biometrics/tests/test_face_recognition_service_targeted.py`, the `BiometricServiceTest` / `FaceRecognitionServiceTest` classes in `test_biometrics_fixed.py`, and the payroll tests for the two removed helpers.
+
+Removed placeholder tests that could never run: `test_successful_verification` (`biometrics/verify/` is a test-only stub without real verification) and two seeder feature-flag placeholders whose body was only `skipTest()`.
 
 ---
 
