@@ -5,7 +5,6 @@ Tests registration, verification, and security aspects of face recognition.
 """
 
 import base64
-import unittest
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -20,6 +19,19 @@ from django.utils import timezone
 
 from biometrics.models import BiometricProfile
 from users.models import Employee
+
+
+def make_png_data_uri(size=64):
+    """Build a real PNG data URI that passes FaceRegistrationSerializer validation."""
+    import numpy as np
+    from io import BytesIO
+
+    from PIL import Image
+
+    pixels = np.random.RandomState(42).randint(0, 255, (size, size, 3), dtype=np.uint8)
+    buffer = BytesIO()
+    Image.fromarray(pixels).save(buffer, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
 
 
 class BiometricRegistrationTest(APITestCase):
@@ -41,8 +53,8 @@ class BiometricRegistrationTest(APITestCase):
             is_active=True,
         )
 
-        # Sample base64 image (1x1 pixel transparent PNG)
-        self.valid_image_base64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+        # Real PNG image (a 1x1 pixel PNG is rejected by the serializer as too short)
+        self.valid_image_base64 = make_png_data_uri()
 
     def test_biometric_registration_requires_auth(self):
         """Test that biometric registration requires authentication"""
@@ -53,7 +65,6 @@ class BiometricRegistrationTest(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
-    @unittest.skip("MongoDB integration required - skipping for CI/CD")
     @patch(
         "biometrics.services.mongodb_repository.MongoBiometricRepository.save_face_embeddings"
     )
@@ -96,7 +107,6 @@ class BiometricRegistrationTest(APITestCase):
             BiometricProfile.objects.filter(employee=self.employee).exists()
         )
 
-    @unittest.skip("MongoDB integration required - skipping for CI/CD")
     @patch(
         "biometrics.services.mongodb_repository.MongoBiometricRepository.save_face_embeddings"
     )
@@ -208,32 +218,6 @@ class BiometricVerificationTest(APITestCase):
         )
 
         self.valid_image_base64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
-
-    @unittest.skip("verify_face endpoint does not exist in current implementation")
-    @patch("biometrics.services.face_processor.face_processor.find_matching_employee")
-    def test_successful_verification(self, mock_verify):
-        """Test successful biometric verification"""
-        # Mock successful verification
-        mock_verify.return_value = {
-            "success": True,
-            "employee_id": self.employee.id,
-            "confidence": 0.95,
-        }
-
-        self.client.force_authenticate(user=self.admin_user)
-
-        url = reverse("biometrics:verify")
-        response = self.client.post(
-            url, {"image_data": self.valid_image_base64}, format="json"
-        )
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertTrue(response.data["success"])
-        self.assertEqual(response.data["employee_id"], self.employee.id)
-
-        # Check that last_updated was updated
-        self.biometric_data.refresh_from_db()
-        self.assertIsNotNone(self.biometric_data.last_updated)
 
     def test_failed_verification(self):
         """Test failed biometric verification"""
