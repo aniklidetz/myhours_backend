@@ -41,6 +41,7 @@ Current canonical documentation for the unified schema is in [`docs/ai_assistant
 | `biometrics/services/face_recognition_service.py` | Legacy OpenCV Haar recognizer, not used by any view. Live biometrics: `face_processor` → `enhanced_biometric_service` → `mongodb_repository` (`face_embeddings`). |
 | `payroll/views/payroll_list_views.py::_legacy_payroll_calculation` | Broken fallback (treated a list as a QuerySet) that silently returned an empty payroll. Replaced by an explicit `503` response. |
 | `payroll/views/earnings_views.py::_calculate_hourly_daily_earnings` | Dead helper with its own outdated Sabbath math; called only by tests. |
+| `biometrics/services/mongodb_service.py` (`MongoDBService`) | Duplicate MongoDB access layer with conditional `faces` / `face_embeddings` selection. 2FA (`users/enhanced_auth_views.py`) consolidated onto `mongo_biometric_repository` (`mongodb_repository.py`); removed alongside `test_mongodb_service_targeted.py`. |
 
 Removed tests of the deleted code: `biometrics/tests/test_biometric_service.py`, `biometrics/tests/test_face_recognition_service_targeted.py`, the `BiometricServiceTest` / `FaceRecognitionServiceTest` classes in `test_biometrics_fixed.py`, and the payroll tests for the two removed helpers.
 

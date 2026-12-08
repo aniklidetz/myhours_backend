@@ -52,7 +52,7 @@ class EnhancedLoginViewTest(TestCase):
             is_active=False,
         )
 
-    @patch("users.enhanced_auth_views.get_mongodb_service")
+    @patch("users.enhanced_auth_views.mongo_biometric_repository")
     def test_enhanced_login_success_200(self, mock_mongodb):
         """Test successful enhanced login - 200 OK"""
         # Mock MongoDB service
@@ -263,7 +263,7 @@ class EnhancedLoginViewTest(TestCase):
             self.assertEqual(response.status_code, status.HTTP_200_OK)
 
     @override_settings(AUTH_TOKEN_TTL_DAYS=14)
-    @patch("users.enhanced_auth_views.get_mongodb_service")
+    @patch("users.enhanced_auth_views.mongo_biometric_repository")
     def test_enhanced_login_custom_ttl_settings(self, mock_mongodb):
         """Test enhanced login with custom TTL settings"""
         mock_mongodb.get_face_embeddings.return_value = None
@@ -282,7 +282,7 @@ class EnhancedLoginViewTest(TestCase):
         response_data = response.json()
         self.assertEqual(response_data["security_info"]["token_expires_in_days"], 14)
 
-    @patch("users.enhanced_auth_views.get_mongodb_service")
+    @patch("users.enhanced_auth_views.mongo_biometric_repository")
     @patch("users.enhanced_auth_views.logger")
     def test_enhanced_login_logging(self, mock_logger, mock_mongodb):
         """Test that enhanced login events are logged"""
@@ -383,16 +383,15 @@ class BiometricVerificationViewTest(TestCase):
         self.assertEqual(response_data["code"], "MISSING_IMAGE")
         self.assertEqual(response_data["error_id"], "bio_001")
 
-    @patch("users.enhanced_auth_views.get_mongodb_service")
-    def test_biometric_verification_no_biometric_data_400(self, mock_get_service):
+    @patch("users.enhanced_auth_views.mongo_biometric_repository")
+    def test_biometric_verification_no_biometric_data_400(self, mock_repo):
         """Test biometric verification when no biometric data exists - 400 Bad Request"""
         self.client.credentials(
             HTTP_AUTHORIZATION=f"DeviceToken {self.device_token.token}"
         )
 
         # Mock empty embeddings
-        mock_service = mock_get_service.return_value
-        mock_service.get_all_active_embeddings.return_value = []
+        mock_repo.get_all_active_embeddings.return_value = []
 
         data = {"image": "base64_encoded_image"}
 
@@ -412,9 +411,8 @@ class BiometricVerificationViewTest(TestCase):
             HTTP_AUTHORIZATION=f"DeviceToken {self.device_token.token}"
         )
 
-        with patch("users.enhanced_auth_views.get_mongodb_service") as mock_get_service:
-            mock_service = mock_get_service.return_value
-            mock_service.get_all_active_embeddings.return_value = [{"employee_id": 1}]
+        with patch("users.enhanced_auth_views.mongo_biometric_repository") as mock_repo:
+            mock_repo.get_all_active_embeddings.return_value = [{"employee_id": 1}]
 
             data = {"image": "base64_encoded_image"}
 
@@ -427,10 +425,10 @@ class BiometricVerificationViewTest(TestCase):
             self.assertEqual(response_data["code"], "BIOMETRIC_SERVICE_UNAVAILABLE")
             self.assertEqual(response_data["error_id"], "bio_006")
 
-    @patch("users.enhanced_auth_views.get_mongodb_service")
+    @patch("users.enhanced_auth_views.mongo_biometric_repository")
     @patch("users.enhanced_auth_views.face_processor")
     def test_biometric_verification_failed_401(
-        self, mock_face_processor, mock_get_service
+        self, mock_face_processor, mock_repo
     ):
         """Test biometric verification failure - 401 Unauthorized"""
         self.client.credentials(
@@ -438,8 +436,7 @@ class BiometricVerificationViewTest(TestCase):
         )
 
         # Mock services
-        mock_service = mock_get_service.return_value
-        mock_service.get_all_active_embeddings.return_value = [{"employee_id": 1}]
+        mock_repo.get_all_active_embeddings.return_value = [{"employee_id": 1}]
 
         mock_face_processor.find_matching_employee.return_value = {"success": False}
 
@@ -454,10 +451,10 @@ class BiometricVerificationViewTest(TestCase):
         self.assertEqual(response_data["code"], "BIOMETRIC_VERIFICATION_FAILED")
         self.assertEqual(response_data["error_id"], "bio_003")
 
-    @patch("users.enhanced_auth_views.get_mongodb_service")
+    @patch("users.enhanced_auth_views.mongo_biometric_repository")
     @patch("users.enhanced_auth_views.face_processor")
     def test_biometric_verification_mismatch_401(
-        self, mock_face_processor, mock_get_service
+        self, mock_face_processor, mock_repo
     ):
         """Test biometric verification with employee mismatch - 401 Unauthorized"""
         self.client.credentials(
@@ -465,8 +462,7 @@ class BiometricVerificationViewTest(TestCase):
         )
 
         # Mock services
-        mock_service = mock_get_service.return_value
-        mock_service.get_all_active_embeddings.return_value = [{"employee_id": 1}]
+        mock_repo.get_all_active_embeddings.return_value = [{"employee_id": 1}]
 
         # Mock successful match but for different employee
         mock_face_processor.find_matching_employee.return_value = {
@@ -486,10 +482,10 @@ class BiometricVerificationViewTest(TestCase):
         self.assertEqual(response_data["code"], "BIOMETRIC_MISMATCH")
         self.assertEqual(response_data["error_id"], "bio_004")
 
-    @patch("users.enhanced_auth_views.get_mongodb_service")
+    @patch("users.enhanced_auth_views.mongo_biometric_repository")
     @patch("users.enhanced_auth_views.face_processor")
     def test_biometric_verification_success_200(
-        self, mock_face_processor, mock_get_service
+        self, mock_face_processor, mock_repo
     ):
         """Test successful biometric verification - 200 OK"""
         self.client.credentials(
@@ -497,8 +493,7 @@ class BiometricVerificationViewTest(TestCase):
         )
 
         # Mock services
-        mock_service = mock_get_service.return_value
-        mock_service.get_all_active_embeddings.return_value = [
+        mock_repo.get_all_active_embeddings.return_value = [
             {"employee_id": self.employee.id}
         ]
 
@@ -529,10 +524,10 @@ class BiometricVerificationViewTest(TestCase):
         self.device_token.refresh_from_db()
         self.assertIsNotNone(self.device_token.biometric_verified_at)
 
-    @patch("users.enhanced_auth_views.get_mongodb_service")
+    @patch("users.enhanced_auth_views.mongo_biometric_repository")
     @patch("users.enhanced_auth_views.face_processor")
     def test_biometric_verification_payroll_operation(
-        self, mock_face_processor, mock_get_service
+        self, mock_face_processor, mock_repo
     ):
         """Test biometric verification for payroll operation with shorter TTL"""
         self.client.credentials(
@@ -540,8 +535,7 @@ class BiometricVerificationViewTest(TestCase):
         )
 
         # Mock services
-        mock_service = mock_get_service.return_value
-        mock_service.get_all_active_embeddings.return_value = [
+        mock_repo.get_all_active_embeddings.return_value = [
             {"employee_id": self.employee.id}
         ]
 
@@ -571,9 +565,8 @@ class BiometricVerificationViewTest(TestCase):
         )
 
         # Mock the services to get through to the exception part
-        with patch("users.enhanced_auth_views.get_mongodb_service") as mock_get_service:
-            mock_service = mock_get_service.return_value
-            mock_service.get_all_active_embeddings.return_value = [
+        with patch("users.enhanced_auth_views.mongo_biometric_repository") as mock_repo:
+            mock_repo.get_all_active_embeddings.return_value = [
                 {"employee_id": self.employee.id}
             ]
 

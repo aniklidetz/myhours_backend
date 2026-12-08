@@ -36,10 +36,10 @@ class Command(BaseCommand):
                 f"Employee: {employee.get_full_name()} (ID: {employee.id})"
             )
 
-            # Initialize MongoDB service
-            mongodb_service = MongoBiometricRepository()
+            # Initialize MongoDB repository
+            mongo_repo = MongoBiometricRepository()
 
-            if mongodb_service.collection is None:
+            if mongo_repo.collection is None:
                 self.stdout.write(self.style.ERROR("MongoDB not available"))
                 return
 
@@ -56,7 +56,7 @@ class Command(BaseCommand):
             self.stdout.write("Saving test embeddings to MongoDB...")
 
             # Save embeddings
-            mongodb_id = mongodb_service.save_face_embeddings(
+            mongodb_id = mongo_repo.save_face_embeddings(
                 employee_id, test_embeddings
             )
 
@@ -66,7 +66,7 @@ class Command(BaseCommand):
                 )
 
                 # Verify
-                saved_embeddings = mongodb_service.get_face_embeddings(employee_id)
+                saved_embeddings = mongo_repo.get_face_embeddings(employee_id)
                 if saved_embeddings:
                     self.stdout.write(
                         self.style.SUCCESS(
@@ -81,7 +81,7 @@ class Command(BaseCommand):
                     )
 
                 # Check active embeddings
-                all_active = mongodb_service.get_all_active_embeddings()
+                all_active = mongo_repo.get_all_active_embeddings()
                 self.stdout.write(f"Active embeddings in system: {len(all_active)}")
                 for emp_id, embs in all_active:
                     self.stdout.write(f"  Employee {emp_id}: {len(embs)} embeddings")

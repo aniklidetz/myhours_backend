@@ -147,19 +147,8 @@ class LegacyDataCompatibilityTest(TestCase):
         self.assertEqual(len(embeddings[0]["vector"]), 128)
 
 
-class LegacyServiceDeprecationTest(TestCase):
-    """Test that deprecated mongodb_service is still available for compatibility"""
-
-    def test_deprecation_warning_was_issued(self):
-        """
-        Verify that mongodb_service.py still exists for backward compatibility.
-        It is maintained alongside mongodb_repository.py for legacy code support.
-        """
-        # The old service should still be importable for compatibility
-        from biometrics.services.mongodb_service import MongoDBService
-
-        # Verify it can be instantiated
-        self.assertIsNotNone(MongoDBService)
+class ModernMongoRepositoryAvailabilityTest(TestCase):
+    """Test that MongoBiometricRepository is available and working"""
 
     def test_modern_service_available(self):
         """Verify modern service is available and working"""
