@@ -2,7 +2,10 @@
 Global pytest configuration and fixtures
 """
 
+import json
+
 import pytest
+import requests
 
 from django.core.cache import cache
 
@@ -13,6 +16,57 @@ def clear_cache():
     cache.clear()
     yield
     cache.clear()
+
+
+def _json_response(payload):
+    """Build a real requests.Response with a JSON body."""
+    response = requests.Response()
+    response.status_code = 200
+    response.headers["Content-Type"] = "application/json"
+    response._content = json.dumps(payload).encode("utf-8")
+    response.url = "mocked://external-api"
+    return response
+
+
+@pytest.fixture(autouse=True)
+def mock_external_holiday_apis(request, monkeypatch):
+    """
+    Replace real HTTP calls to sunrise-sunset.org and Hebcal with fixed answers.
+
+    Tests become deterministic and fast, and do not depend on internet access
+    or on the public APIs' rate limits (429). Requests to any other URL go
+    through unchanged. Tests that patch ``requests.get`` themselves override
+    this fixture. Opt out with ``@pytest.mark.real_external_api``.
+    """
+    if request.node.get_closest_marker("real_external_api"):
+        yield
+        return
+
+    original_get = requests.get
+
+    def fake_get(url, *args, **kwargs):
+        url = str(url)
+        if "sunrise-sunset.org" in url:
+            day = (kwargs.get("params") or {}).get("date", "2025-01-01")
+            # Realistic sunset in UTC: ~19:30 local (IDT) in summer,
+            # ~16:45 local (IST) in winter
+            month = int(day[5:7])
+            sunset_utc = "16:30:00" if 4 <= month <= 10 else "14:45:00"
+            return _json_response(
+                {
+                    "status": "OK",
+                    "results": {
+                        "sunset": f"{day}T{sunset_utc}+00:00",
+                        "sunrise": f"{day}T04:00:00+00:00",
+                    },
+                }
+            )
+        if "hebcal.com" in url:
+            return _json_response({"items": []})
+        return original_get(url, *args, **kwargs)
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    yield
 
 
 @pytest.fixture
