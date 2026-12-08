@@ -566,11 +566,16 @@ class PayrollAnalyticsViewSmokeTest(PayrollViewsSmokeTest):
         )
 
         url = reverse("payroll-analytics")
-        response = self.admin_client.get(url)
+        response = self.admin_client.get(url, {"year": "2025"})
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         # Should return analytics data structure
-        self.assertIn("analytics", response.data)
+        self.assertEqual(response.data["year"], 2025)
+        self.assertIn("monthly_statistics", response.data)
+        stats = response.data["monthly_statistics"]
+        self.assertEqual(len(stats), 1)
+        self.assertEqual(stats[0]["month"], 1)
+        self.assertEqual(stats[0]["total_employees"], 1)
 
     def test_payroll_analytics_employee_denied(self):
         """Test employee cannot access payroll analytics"""
@@ -824,7 +829,7 @@ class PayrollCalculationViewSmokeTest(PayrollViewsSmokeTest):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
 
-class PayrollAnalyticsViewSmokeTest(PayrollViewsSmokeTest):
+class PayrollAnalyticsResponseSmokeTest(PayrollViewsSmokeTest):
     """Test payroll analytics views"""
 
     def test_payroll_analytics_admin_access(self):
