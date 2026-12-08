@@ -2,7 +2,7 @@
 Payroll views package - provides backward compatibility for all view imports.
 
 All views are now split into separate modules by functionality:
-- payroll_list_views.py - List views and legacy calculations
+- payroll_list_views.py - Payroll list view
 - earnings_views.py - Earnings calculations
 - calculation_views.py - Recalculation operations
 - analytics_views.py - Analytics and summaries
@@ -35,7 +35,6 @@ from .calculation_views import (
 
 # Import earnings calculation views
 from .earnings_views import (
-    _calculate_hourly_daily_earnings,
     backward_compatible_earnings,
     enhanced_earnings,
 )
@@ -44,7 +43,7 @@ from .earnings_views import (
 from .helpers import check_admin_or_accountant_role, get_user_employee_profile
 
 # Import all views from payroll_list_views for backward compatibility
-from .payroll_list_views import _legacy_payroll_calculation, payroll_list
+from .payroll_list_views import payroll_list
 
 # Export all view functions for backward compatibility
 __all__ = [
@@ -52,11 +51,9 @@ __all__ = [
     "payroll_list",
     "get_user_employee_profile",
     "check_admin_or_accountant_role",
-    "_legacy_payroll_calculation",
     # Earnings views
     "enhanced_earnings",
     "backward_compatible_earnings",
-    "_calculate_hourly_daily_earnings",
     # Calculation views
     "daily_payroll_calculations",
     "recalculate_payroll",

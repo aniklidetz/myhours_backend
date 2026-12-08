@@ -6,11 +6,10 @@ that are not covered by basic tests.
 """
 
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, Mock, patch
 
-import pytz
 from rest_framework import status
 from rest_framework.test import APIClient
 
@@ -31,7 +30,6 @@ from payroll.tests.helpers import (
     PayrollTestMixin,
 )
 from users.models import Employee
-from worktime.models import WorkLog
 
 
 class PayrollViewsEdgeCasesTest(PayrollTestMixin, TestCase):
@@ -504,100 +502,6 @@ class MonthlyPayrollSummaryEdgeCasesTest(PayrollViewsEdgeCasesTest):
         self.assertIn(
             response.status_code, [status.HTTP_200_OK, status.HTTP_404_NOT_FOUND]
         )
-
-
-class LegacyCalculationEdgeCasesTest(PayrollViewsEdgeCasesTest):
-    """Edge case tests for legacy calculation functions"""
-
-    def test_legacy_payroll_calculation_empty_employees(self):
-        """Test legacy calculation with empty employee list"""
-        from payroll.views import _legacy_payroll_calculation
-
-        current_date = date.today()
-        import calendar
-
-        start_date = date(current_date.year, current_date.month, 1)
-        _, last_day = calendar.monthrange(current_date.year, current_date.month)
-        end_date = date(current_date.year, current_date.month, last_day)
-
-        try:
-            result = _legacy_payroll_calculation([], current_date, start_date, end_date)
-            self.assertIsInstance(result, list)
-            self.assertEqual(len(result), 0)
-        except Exception:
-            # Function might have dependencies we can't easily mock
-            self.skipTest("Legacy calculation has complex dependencies")
-
-    def test_legacy_payroll_calculation_invalid_dates(self):
-        """Test legacy calculation with invalid date ranges"""
-        from payroll.views import _legacy_payroll_calculation
-
-        # Test with end_date before start_date
-        current_date = date(2025, 1, 15)
-        start_date = date(2025, 1, 20)  # After end_date
-        end_date = date(2025, 1, 10)  # Before start_date
-
-        try:
-            result = _legacy_payroll_calculation(
-                [self.employee], current_date, start_date, end_date
-            )
-            # Should handle invalid date range gracefully
-            self.assertIsInstance(result, list)
-        except Exception:
-            # Function might validate dates and raise appropriate errors
-            pass
-
-
-class CalculateHourlyDailyEarningsEdgeCasesTest(PayrollViewsEdgeCasesTest):
-    """Edge case tests for _calculate_hourly_daily_earnings function"""
-
-    def test_calculate_hourly_daily_earnings_edge_cases(self):
-        """Test hourly daily earnings calculation with edge cases"""
-        from payroll.views import _calculate_hourly_daily_earnings
-
-        # Test with zero hours
-        try:
-            result = _calculate_hourly_daily_earnings(
-                salary=self.employee_salary,
-                work_logs=[],  # No work logs
-                target_date=date.today(),
-                total_hours=Decimal("0.0"),
-            )
-            self.assertIsInstance(result, dict)
-            self.assertEqual(result.get("total_hours", 0), Decimal("0.0"))
-        except Exception:
-            # Function might not be directly accessible or have dependencies
-            self.skipTest("Function not accessible or has complex dependencies")
-
-    def test_calculate_hourly_daily_earnings_extreme_hours(self):
-        """Test hourly calculation with extreme hour values"""
-        from payroll.views import _calculate_hourly_daily_earnings
-
-        # Create a work log with normal hours first, then update to extreme hours to bypass validation
-        tz = pytz.timezone("Asia/Jerusalem")
-        work_log = WorkLog.objects.create(
-            employee=self.employee,
-            check_in=tz.localize(datetime(2025, 1, 15, 0, 0)),
-            check_out=tz.localize(datetime(2025, 1, 15, 12, 0)),  # Start with 12 hours
-        )
-
-        # Bypass validation by using direct update
-        WorkLog.objects.filter(pk=work_log.pk).update(
-            check_out=tz.localize(datetime(2025, 1, 15, 23, 59))  # Nearly 24 hours
-        )
-        work_log.refresh_from_db()
-
-        try:
-            result = _calculate_hourly_daily_earnings(
-                salary=self.employee_salary,
-                work_logs=[work_log],
-                target_date=date(2025, 1, 15),
-                total_hours=Decimal("23.98"),  # Nearly 24 hours
-            )
-            self.assertIsInstance(result, dict)
-            self.assertGreater(result.get("total_salary", 0), 0)
-        except Exception:
-            self.skipTest("Function not accessible or has dependencies")
 
 
 class PayrollViewsSecurityEdgeCasesTest(PayrollViewsEdgeCasesTest):

@@ -15,7 +15,6 @@ from rest_framework.test import APIClient
 from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
-from django.utils import timezone
 
 from payroll.models import (
     CompensatoryDay,
@@ -30,7 +29,6 @@ from payroll.tests.helpers import (
     PayrollTestMixin,
 )
 from users.models import Employee
-from worktime.models import WorkLog
 
 
 class PayrollViewsSmokeTest(PayrollTestMixin, TestCase):
@@ -298,12 +296,17 @@ class PayrollListViewSmokeTest(PayrollViewsSmokeTest):
         # Service should use enhanced strategy for calculations
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
-    def test_payroll_list_legacy_fallback_exists(self):
-        """Test that legacy payroll calculation function exists"""
-        from payroll.views import _legacy_payroll_calculation
+    def test_payroll_list_returns_503_when_payroll_service_unavailable(self):
+        """If PayrollService cannot be created, return an explicit error, not an empty list"""
+        url = reverse("payroll-list")
+        with patch(
+            "payroll.views.payroll_list_views.PayrollService",
+            side_effect=RuntimeError("service down"),
+        ):
+            response = self.admin_client.get(url)
 
-        # Function should exist and be callable
-        self.assertTrue(callable(_legacy_payroll_calculation))
+        self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertIn("detail", response.data)
 
     @patch("payroll.views.logger")
     def test_payroll_list_exception_handling(self, mock_logger):
@@ -684,222 +687,6 @@ class BackwardCompatibleEarningsViewSmokeTest(PayrollViewsSmokeTest):
         except Exception:
             # Expected for mock test
             pass
-
-    def test_calculate_hourly_daily_earnings_function_exists(self):
-        """Test that calculate hourly daily earnings helper exists"""
-        from payroll.views import _calculate_hourly_daily_earnings
-
-        # Function should exist and be callable
-        self.assertTrue(callable(_calculate_hourly_daily_earnings))
-
-
-class CalculateHourlyDailyEarningsViewSmokeTest(PayrollViewsSmokeTest):
-    """Test calculate hourly daily earnings helper function"""
-
-    def test_calculate_hourly_daily_earnings_regular_day(self):
-        """Test calculating earnings for regular working day"""
-        from payroll.views import _calculate_hourly_daily_earnings
-
-        # Create work logs
-        work_logs = [
-            MagicMock(
-                check_in=timezone.make_aware(timezone.datetime(2025, 1, 15, 9, 0)),
-                check_in_date=date(2025, 1, 15),
-            )
-        ]
-
-        target_date = date(2025, 1, 15)  # Wednesday
-        total_hours = 8.6
-
-        result = _calculate_hourly_daily_earnings(
-            self.employee_salary, work_logs, target_date, total_hours
-        )
-
-        self.assertIn("total_earnings", result)
-        self.assertIn("breakdown", result)
-        self.assertEqual(result["hours_worked"], 8.6)
-
-    def test_calculate_hourly_daily_earnings_overtime(self):
-        """Test calculating earnings with overtime hours"""
-        from payroll.views import _calculate_hourly_daily_earnings
-
-        work_logs = [
-            MagicMock(
-                check_in=timezone.make_aware(timezone.datetime(2025, 1, 15, 9, 0)),
-                check_in_date=date(2025, 1, 15),
-            )
-        ]
-
-        target_date = date(2025, 1, 15)
-        total_hours = 10.0  # 1.4 hours overtime
-
-        result = _calculate_hourly_daily_earnings(
-            self.employee_salary, work_logs, target_date, total_hours
-        )
-
-        self.assertGreater(
-            result["total_earnings"], 8.6 * 50
-        )  # More than regular hours
-        self.assertIn("overtime_breakdown", result["breakdown"])
-
-    def test_calculate_hourly_daily_earnings_holiday_mock(self):
-        """Test calculating earnings for holiday work (using mock)"""
-        from payroll.views import _calculate_hourly_daily_earnings
-
-        # Test basic holiday calculation without external dependencies
-        with patch("integrations.models.Holiday.objects.filter") as mock_filter:
-            mock_holiday = MagicMock()
-            mock_holiday.is_shabbat = False
-            mock_holiday.is_holiday = True
-            mock_filter.return_value.first.return_value = mock_holiday
-
-            work_logs = []
-            target_date = date(2025, 1, 15)
-            total_hours = 8.6
-
-            result = _calculate_hourly_daily_earnings(
-                self.employee_salary, work_logs, target_date, total_hours
-            )
-
-            # Should return some earnings calculation
-            self.assertIn("total_earnings", result)
-            self.assertIn("breakdown", result)
-
-    def test_calculate_hourly_daily_earnings_shabbat_mock(self):
-        """Test calculating earnings for Shabbat work (using mock)"""
-        from payroll.views import _calculate_hourly_daily_earnings
-
-        # Test basic shabbat calculation without external dependencies
-        with patch("integrations.models.Holiday.objects.filter") as mock_filter:
-            mock_holiday = MagicMock()
-            mock_holiday.is_shabbat = True
-            mock_holiday.is_holiday = False
-            mock_filter.return_value.first.return_value = mock_holiday
-
-            work_logs = [
-                MagicMock(
-                    check_in=timezone.make_aware(timezone.datetime(2025, 1, 15, 10, 0)),
-                    check_in_date=date(2025, 1, 15),
-                )
-            ]
-
-            target_date = date(2025, 1, 15)
-            total_hours = 8.6
-
-            result = _calculate_hourly_daily_earnings(
-                self.employee_salary, work_logs, target_date, total_hours
-            )
-
-            # Should return earnings calculation with special rates
-            self.assertIn("total_earnings", result)
-            self.assertIn("breakdown", result)
-
-    def test_calculate_hourly_daily_earnings_night_shift(self):
-        """Test calculating earnings for night shift"""
-        from payroll.views import _calculate_hourly_daily_earnings
-
-        work_logs = [
-            MagicMock(
-                check_in=timezone.make_aware(
-                    timezone.datetime(2025, 1, 15, 22, 0)
-                ),  # 10 PM
-                check_in_date=date(2025, 1, 15),
-            )
-        ]
-
-        target_date = date(2025, 1, 15)
-        total_hours = 7.0  # Night shift hours
-
-        result = _calculate_hourly_daily_earnings(
-            self.employee_salary, work_logs, target_date, total_hours
-        )
-
-        self.assertEqual(result["breakdown"]["regular_hours"], 7.0)
-
-    def test_calculate_hourly_daily_earnings_friday(self):
-        """Test calculating earnings for Friday (shortened day)"""
-        from payroll.views import _calculate_hourly_daily_earnings
-
-        work_logs = [
-            MagicMock(
-                check_in=timezone.make_aware(
-                    timezone.datetime(2025, 1, 17, 9, 0)
-                ),  # Friday
-                check_in_date=date(2025, 1, 17),
-            )
-        ]
-
-        target_date = date(2025, 1, 17)  # Friday
-        total_hours = 8.6  # More than Friday norm (7.6)
-
-        result = _calculate_hourly_daily_earnings(
-            self.employee_salary, work_logs, target_date, total_hours
-        )
-
-        # Should return earnings calculation
-        self.assertIn("total_earnings", result)
-        self.assertIn("breakdown", result)
-        # Friday may have different calculation, so just check basic structure
-
-
-class LegacyPayrollCalculationSmokeTest(PayrollViewsSmokeTest):
-    """Test legacy payroll calculation function"""
-
-    def test_legacy_payroll_calculation_basic(self):
-        """Test basic legacy payroll calculation"""
-        from payroll.views import _legacy_payroll_calculation
-
-        # Create work logs
-        WorkLog.objects.create(
-            employee=self.regular_employee,
-            check_in=timezone.make_aware(timezone.datetime(2025, 1, 15, 9, 0)),
-            check_out=timezone.make_aware(timezone.datetime(2025, 1, 15, 17, 0)),
-        )
-
-        employees = Employee.objects.filter(id=self.regular_employee.id)
-        current_date = date(2025, 1, 15)
-        start_date = date(2025, 1, 1)
-        end_date = date(2025, 1, 31)
-
-        result = _legacy_payroll_calculation(
-            employees, current_date, start_date, end_date
-        )
-
-        self.assertIsInstance(result, list)
-        if result:  # If there are results
-            self.assertIn("employee", result[0])
-            self.assertIn("total_salary", result[0])
-
-    def test_legacy_payroll_calculation_monthly_employee(self):
-        """Test legacy calculation for monthly employee"""
-        from payroll.views.payroll_list_views import _legacy_payroll_calculation
-
-        employees = Employee.objects.filter(id=self.admin_employee.id)
-        current_date = date(2025, 1, 15)
-        start_date = date(2025, 1, 1)
-        end_date = date(2025, 1, 31)
-
-        result = _legacy_payroll_calculation(
-            employees, current_date, start_date, end_date
-        )
-
-        self.assertIsInstance(result, list)
-
-    def test_legacy_payroll_calculation_service_failure(self):
-        """Test legacy calculation handles service failures gracefully"""
-        from payroll.views import _legacy_payroll_calculation
-
-        employees = Employee.objects.filter(id=self.regular_employee.id)
-        current_date = date(2025, 1, 15)
-        start_date = date(2025, 1, 1)
-        end_date = date(2025, 1, 31)
-
-        # Test that function handles failures gracefully without external service mocking
-        result = _legacy_payroll_calculation(
-            employees, current_date, start_date, end_date
-        )
-
-        self.assertIsInstance(result, list)
 
 
 class PayrollViewsExceptionHandlingSmokeTest(PayrollViewsSmokeTest):

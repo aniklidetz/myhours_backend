@@ -221,14 +221,6 @@ class SeederFeatureFlagTest(TestCase):
         # Clear any existing test employees
         Employee.objects.filter(email__endswith="@test.com").delete()
 
-    @override_settings(FEATURE_FLAGS={"ENABLE_PROJECT_PAYROLL": True})
-    def test_seeder_creates_project_employees_when_enabled(self):
-        """Test seeder creates project employees when feature is enabled"""
-        # Skip this test as the seeder doesn't implement project employee creation logic
-        self.skipTest(
-            "Seeder does not implement project employee creation based on feature flag"
-        )
-
     @override_settings(FEATURE_FLAGS={"ENABLE_PROJECT_PAYROLL": False})
     def test_seeder_converts_project_employees_when_disabled(self):
         """Test seeder converts project employees to hourly/monthly when feature is disabled"""
@@ -261,9 +253,3 @@ class SeederFeatureFlagTest(TestCase):
                     ["hourly", "monthly"],
                     f"Employee {emp.get_full_name()} should be hourly or monthly",
                 )
-
-    @override_settings(FEATURE_FLAGS={"ENABLE_PROJECT_PAYROLL": False})
-    def test_seeder_shows_conversion_warning(self):
-        """Test seeder shows warning when converting project employees"""
-        # Skip this test as the seeder doesn't implement project employee conversion logic
-        self.skipTest("Seeder does not implement project employee conversion warnings")

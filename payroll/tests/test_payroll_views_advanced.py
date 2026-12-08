@@ -531,31 +531,6 @@ class PayrollHelperFunctionsAdvancedTest(PayrollViewsAdvancedTest):
         self.admin_employee.save()
         self.assertFalse(check_admin_or_accountant_role(self.admin_user))
 
-    def test_legacy_payroll_calculation(self):
-        """Test _legacy_payroll_calculation function"""
-        # This function might be called in certain conditions
-        # We test it exists and can be called (if accessible)
-        from payroll.views import _legacy_payroll_calculation
-
-        employees = [self.employee]
-        current_date = date.today()
-        import calendar
-
-        start_date = date(current_date.year, current_date.month, 1)
-        _, last_day = calendar.monthrange(current_date.year, current_date.month)
-        end_date = date(current_date.year, current_date.month, last_day)
-
-        # Test that function doesn't crash
-        try:
-            result = _legacy_payroll_calculation(
-                employees, current_date, start_date, end_date
-            )
-            # Function should return some data structure
-            self.assertIsInstance(result, list)
-        except Exception:
-            # If function has dependencies we can't mock, that's OK
-            self.skipTest("Legacy calculation function has unmockable dependencies")
-
 
 class PayrollViewsErrorHandlingTest(PayrollViewsAdvancedTest):
     """Test error handling in payroll views"""
