@@ -17,6 +17,4 @@ urlpatterns = [
     path("status/", views.get_biometric_status, name="biometric-status"),
     # Statistics endpoint
     path("management/stats/", views.biometric_stats, name="biometric-stats"),
-    # Verification endpoint for tests
-    path("verify/", views.verify_face, name="verify"),
 ]

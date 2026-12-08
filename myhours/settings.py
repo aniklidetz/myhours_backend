@@ -330,9 +330,6 @@ if ENABLE_BIOMETRIC_MOCK and not DEBUG:
         "ENABLE_BIOMETRIC_MOCK must not be enabled in production (DEBUG=False)"
     )
 
-# Test mode for bypassing quality checks in tests
-BIOMETRY_TEST_MODE = TESTING or config("BIOMETRY_TEST_MODE", default=False, cast=bool)
-
 # Log critical security warning if mock is enabled
 if ENABLE_BIOMETRIC_MOCK:
     logging.getLogger(__name__).critical(
