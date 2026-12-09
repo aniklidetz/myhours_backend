@@ -174,7 +174,10 @@ class DailyPayrollCalculationAdmin(admin.ModelAdmin):
                         "bonus_overtime_pay_1",
                         "bonus_overtime_pay_2",
                     ),
-                    ("bonus_premium_day_overtime_pay_1", "bonus_premium_day_overtime_pay_2"),
+                    (
+                        "bonus_premium_day_overtime_pay_1",
+                        "bonus_premium_day_overtime_pay_2",
+                    ),
                     "total_pay",
                 ),
                 "classes": ("collapse",),

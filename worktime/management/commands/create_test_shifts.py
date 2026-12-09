@@ -47,9 +47,7 @@ class Command(BaseCommand):
             start_date = datetime.strptime(options["start_date"], "%d/%m/%Y").date()
             end_date = datetime.strptime(options["end_date"], "%d/%m/%Y").date()
         except ValueError:
-            self.stdout.write(
-                self.style.ERROR("Invalid date format. Use DD/MM/YYYY")
-            )
+            self.stdout.write(self.style.ERROR("Invalid date format. Use DD/MM/YYYY"))
             return
 
         max_shifts = options["max_shifts"]
@@ -96,7 +94,11 @@ class Command(BaseCommand):
             {"name": "Day", "start_hour": 9, "duration_hours": 9},
             {"name": "Evening", "start_hour": 14, "duration_hours": 8},
             {"name": "Night", "start_hour": 22, "duration_hours": 8},  # 22:00 - 06:00
-            {"name": "Late Night", "start_hour": 23, "duration_hours": 7},  # 23:00 - 06:00
+            {
+                "name": "Late Night",
+                "start_hour": 23,
+                "duration_hours": 7,
+            },  # 23:00 - 06:00
         ]
 
         # Generate dates in range
@@ -131,7 +133,9 @@ class Command(BaseCommand):
 
             # Fill remaining with random dates and shift types
             remaining_slots = num_shifts - len(selected_dates)
-            available_dates = [d for d in all_dates if d not in [sd[0] for sd in selected_dates]]
+            available_dates = [
+                d for d in all_dates if d not in [sd[0] for sd in selected_dates]
+            ]
 
             for _ in range(remaining_slots):
                 if not available_dates:
@@ -141,9 +145,7 @@ class Command(BaseCommand):
 
                 # Choose shift type (weighted towards day shifts but include nights)
                 shift_type_choice = random.choices(
-                    ["day", "evening", "night"],
-                    weights=[0.5, 0.3, 0.2],
-                    k=1
+                    ["day", "evening", "night"], weights=[0.5, 0.3, 0.2], k=1
                 )[0]
                 selected_dates.append((date, shift_type_choice))
 
@@ -151,11 +153,15 @@ class Command(BaseCommand):
             for work_date, shift_category in selected_dates:
                 # Select specific shift parameters
                 if shift_category == "night":
-                    shift = random.choice([s for s in shift_types if "Night" in s["name"]])
+                    shift = random.choice(
+                        [s for s in shift_types if "Night" in s["name"]]
+                    )
                 elif shift_category == "evening":
                     shift = next(s for s in shift_types if s["name"] == "Evening")
                 else:
-                    shift = random.choice([s for s in shift_types if s["name"] in ["Morning", "Day"]])
+                    shift = random.choice(
+                        [s for s in shift_types if s["name"] in ["Morning", "Day"]]
+                    )
 
                 # Create check-in time
                 check_in = timezone.make_aware(
@@ -169,7 +175,9 @@ class Command(BaseCommand):
                 )
 
                 # Calculate check-out (handle overnight shifts)
-                duration = timedelta(hours=shift["duration_hours"], minutes=random.randint(0, 30))
+                duration = timedelta(
+                    hours=shift["duration_hours"], minutes=random.randint(0, 30)
+                )
                 check_out = check_in + duration
 
                 # Determine day name

@@ -344,7 +344,9 @@ def payroll_list(request):
                 # Return an explicit error instead of silently serving an empty payroll.
                 from core.logging_utils import err_tag
 
-                logger.error(f"PayrollService unavailable in payroll_list: {err_tag(e)}")
+                logger.error(
+                    f"PayrollService unavailable in payroll_list: {err_tag(e)}"
+                )
                 return Response(
                     {"detail": "Payroll calculation service is unavailable"},
                     status=status.HTTP_503_SERVICE_UNAVAILABLE,

@@ -77,9 +77,15 @@ def get_real_salary_data(employee_id: int, period: str) -> Dict[str, Any]:
             total_regular=Sum("regular_hours"),
             total_ot_125=Sum("overtime_hours_1"),  # First 2 hours OT (125%)
             total_ot_150=Sum("overtime_hours_2"),  # Beyond 2 hours OT (150%)
-            total_premium_regular=Sum("premium_day_regular_hours"),  # Premium day hours at 150%
-            total_premium_ot_175=Sum("premium_day_overtime_hours_1"),  # Premium day OT 175%
-            total_premium_ot_200=Sum("premium_day_overtime_hours_2"),  # Premium day OT 200%
+            total_premium_regular=Sum(
+                "premium_day_regular_hours"
+            ),  # Premium day hours at 150%
+            total_premium_ot_175=Sum(
+                "premium_day_overtime_hours_1"
+            ),  # Premium day OT 175%
+            total_premium_ot_200=Sum(
+                "premium_day_overtime_hours_2"
+            ),  # Premium day OT 200%
             total_night=Sum("night_hours"),
             total_base_pay=Sum("base_pay"),
             total_bonus_pay=Sum("bonus_pay"),
@@ -134,9 +140,12 @@ def get_real_salary_data(employee_id: int, period: str) -> Dict[str, Any]:
                 "regular_hours": aggregated.get("total_regular") or Decimal("0"),
                 "overtime_125_hours": aggregated.get("total_ot_125") or Decimal("0"),
                 "overtime_150_hours": aggregated.get("total_ot_150") or Decimal("0"),
-                "premium_day_regular_hours": aggregated.get("total_premium_regular") or Decimal("0"),
-                "premium_day_overtime_175_hours": aggregated.get("total_premium_ot_175") or Decimal("0"),
-                "premium_day_overtime_200_hours": aggregated.get("total_premium_ot_200") or Decimal("0"),
+                "premium_day_regular_hours": aggregated.get("total_premium_regular")
+                or Decimal("0"),
+                "premium_day_overtime_175_hours": aggregated.get("total_premium_ot_175")
+                or Decimal("0"),
+                "premium_day_overtime_200_hours": aggregated.get("total_premium_ot_200")
+                or Decimal("0"),
                 "night_hours": aggregated.get("total_night") or Decimal("0"),
             },
             "rates": {
@@ -314,8 +323,12 @@ def _get_daily_breakdown(daily_calcs) -> list:
                 "overtime_125": float(calc.overtime_hours_1 or 0),
                 "overtime_150": float(calc.overtime_hours_2 or 0),
                 "premium_day_regular_hours": float(calc.premium_day_regular_hours or 0),
-                "premium_day_overtime_175": float(calc.premium_day_overtime_hours_1 or 0),
-                "premium_day_overtime_200": float(calc.premium_day_overtime_hours_2 or 0),
+                "premium_day_overtime_175": float(
+                    calc.premium_day_overtime_hours_1 or 0
+                ),
+                "premium_day_overtime_200": float(
+                    calc.premium_day_overtime_hours_2 or 0
+                ),
                 "is_holiday": calc.is_holiday,
                 "is_sabbath": calc.is_sabbath,
                 "base_pay": float(calc.base_pay or 0),
@@ -326,15 +339,19 @@ def _get_daily_breakdown(daily_calcs) -> list:
     return breakdown
 
 
-def _get_shabbat_info(year: int, month: int, day: Optional[int] = None) -> Dict[str, Any]:
+def _get_shabbat_info(
+    year: int, month: int, day: Optional[int] = None
+) -> Dict[str, Any]:
     """
     Get Shabbat timing information for the period.
 
     Returns dict with Shabbat dates and their start/end times in Israel timezone.
     """
-    from integrations.models import Holiday
-    from django.utils import timezone
     import zoneinfo
+
+    from django.utils import timezone
+
+    from integrations.models import Holiday
 
     # Israel timezone
     israel_tz = zoneinfo.ZoneInfo("Asia/Jerusalem")
@@ -344,7 +361,10 @@ def _get_shabbat_info(year: int, month: int, day: Optional[int] = None) -> Dict[
         # Use a ±1 day window so Friday evening shifts see Saturday's Shabbat entry
         target_date = date(year, month, day)
         shabbat_dates = Holiday.objects.filter(
-            date__range=(target_date - timedelta(days=1), target_date + timedelta(days=1)),
+            date__range=(
+                target_date - timedelta(days=1),
+                target_date + timedelta(days=1),
+            ),
             is_shabbat=True,
         )
     else:
@@ -391,16 +411,20 @@ def _get_shabbat_info(year: int, month: int, day: Optional[int] = None) -> Dict[
     return shabbat_info
 
 
-def _get_holiday_info(year: int, month: int, day: Optional[int] = None) -> Dict[str, Any]:
+def _get_holiday_info(
+    year: int, month: int, day: Optional[int] = None
+) -> Dict[str, Any]:
     """
     Get holiday information for the period.
 
     Returns dict with holiday dates and their start/end times in Israel timezone.
     Excludes Shabbat (weekly sabbath) and returns only actual holidays.
     """
-    from integrations.models import Holiday
-    from django.utils import timezone
     import zoneinfo
+
+    from django.utils import timezone
+
+    from integrations.models import Holiday
 
     # Israel timezone
     israel_tz = zoneinfo.ZoneInfo("Asia/Jerusalem")
@@ -466,8 +490,10 @@ def _format_work_logs_raw(work_logs) -> list:
     Returns list of work logs with check_in, check_out in Israel timezone,
     enriched with holiday/sabbath information from DailyPayrollCalculation.
     """
-    from django.utils import timezone
     import zoneinfo
+
+    from django.utils import timezone
+
     from payroll.models import DailyPayrollCalculation
 
     # Israel timezone
@@ -539,25 +565,33 @@ def _format_work_logs_raw(work_logs) -> list:
             is_sabbath = daily_calc.is_sabbath
             holiday_name = daily_calc.holiday_name
             premium_day_regular_hours = float(daily_calc.premium_day_regular_hours or 0)
-            premium_day_overtime_hours_1 = float(daily_calc.premium_day_overtime_hours_1 or 0)
-            premium_day_overtime_hours_2 = float(daily_calc.premium_day_overtime_hours_2 or 0)
+            premium_day_overtime_hours_1 = float(
+                daily_calc.premium_day_overtime_hours_1 or 0
+            )
+            premium_day_overtime_hours_2 = float(
+                daily_calc.premium_day_overtime_hours_2 or 0
+            )
 
-        raw_logs.append({
-            "id": log.id,
-            "date": work_date.strftime("%Y-%m-%d"),
-            "check_in": check_in_israel.isoformat(),
-            "check_out": check_out_israel.isoformat() if check_out_israel else None,
-            "break_minutes": log.break_minutes,
-            "hours_worked": float(hours_worked) if hours_worked is not None else None,
-            "notes": log.notes if log.notes else None,
-            # Holiday/Sabbath information from DailyPayrollCalculation
-            "is_holiday": is_holiday,
-            "is_sabbath": is_sabbath,
-            "holiday_name": holiday_name,
-            "premium_day_regular_hours": premium_day_regular_hours,
-            "premium_day_overtime_hours_1": premium_day_overtime_hours_1,
-            "premium_day_overtime_hours_2": premium_day_overtime_hours_2,
-        })
+        raw_logs.append(
+            {
+                "id": log.id,
+                "date": work_date.strftime("%Y-%m-%d"),
+                "check_in": check_in_israel.isoformat(),
+                "check_out": check_out_israel.isoformat() if check_out_israel else None,
+                "break_minutes": log.break_minutes,
+                "hours_worked": (
+                    float(hours_worked) if hours_worked is not None else None
+                ),
+                "notes": log.notes if log.notes else None,
+                # Holiday/Sabbath information from DailyPayrollCalculation
+                "is_holiday": is_holiday,
+                "is_sabbath": is_sabbath,
+                "holiday_name": holiday_name,
+                "premium_day_regular_hours": premium_day_regular_hours,
+                "premium_day_overtime_hours_1": premium_day_overtime_hours_1,
+                "premium_day_overtime_hours_2": premium_day_overtime_hours_2,
+            }
+        )
 
     return raw_logs
 

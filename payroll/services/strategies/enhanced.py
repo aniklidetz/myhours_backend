@@ -1058,7 +1058,9 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
                 )
 
                 if is_regular_time_premium:
-                    final_rate = self.SABBATH_RATE  # 1.50 (same for Sabbath and Holiday)
+                    final_rate = (
+                        self.SABBATH_RATE
+                    )  # 1.50 (same for Sabbath and Holiday)
                     hours_key = "premium_day_regular_hours"
                     pay_key = "premium_day_regular_pay"
                 elif is_overtime_1_premium:
@@ -1445,12 +1447,16 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
                         str(shift_result.get("premium_day_overtime_175_hours", 0))
                     )
                     * effective_hourly_rate
-                    + Decimal(str(shift_result.get("premium_day_overtime_175_amount", 0))),
+                    + Decimal(
+                        str(shift_result.get("premium_day_overtime_175_amount", 0))
+                    ),
                     premium_day_overtime_200_pay=Decimal(
                         str(shift_result.get("premium_day_overtime_200_hours", 0))
                     )
                     * effective_hourly_rate
-                    + Decimal(str(shift_result.get("premium_day_overtime_200_amount", 0))),
+                    + Decimal(
+                        str(shift_result.get("premium_day_overtime_200_amount", 0))
+                    ),
                     night_shift_pay=Decimal(
                         "0"
                     ),  # Night shift for monthly has no separate pay

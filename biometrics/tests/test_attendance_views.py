@@ -422,7 +422,9 @@ class BiometricCheckOutViewsTest(APITestCase):
             "success": True,
             "encoding": [0.15] * 128,
         }
-        mock_enhanced.verify_biometric.side_effect = CriticalBiometricError("Mongo down")
+        mock_enhanced.verify_biometric.side_effect = CriticalBiometricError(
+            "Mongo down"
+        )
 
         resp = self.client.post(self.url, {"image": self.valid_image}, format="json")
 
@@ -638,9 +640,7 @@ class BiometricRealMongoRoundtripIntegrationTest(APITestCase):
                 BIOMETRIC_ENCRYPTION_KEY=self.fernet_key,
             ),
             patch("biometrics.views.mongo_biometric_repository", real_repo),
-            patch(
-                "biometrics.views.enhanced_biometric_service", real_enhanced_service
-            ),
+            patch("biometrics.views.enhanced_biometric_service", real_enhanced_service),
             patch("biometrics.views.face_processor", fake_processor),
         ):
             # 1) Register face -> writes encrypted embeddings to real MongoDB + PostgreSQL profile

@@ -895,8 +895,8 @@ class MongoBiometricRepositoryEncryptionTest(TestCase):
             return res
 
         self.mock_collection.replace_one.side_effect = fake_replace_one
-        self.mock_collection.find_one.side_effect = (
-            lambda flt: stored_docs.get(flt["employee_id"])
+        self.mock_collection.find_one.side_effect = lambda flt: stored_docs.get(
+            flt["employee_id"]
         )
 
         with override_settings(BIOMETRIC_ENCRYPTION_KEY=self.key_a):
@@ -949,8 +949,8 @@ class MongoBiometricRepositoryEncryptionTest(TestCase):
             return MagicMock(upserted_id=doc_with_id["_id"], modified_count=0)
 
         self.mock_collection.replace_one.side_effect = fake_replace_one
-        self.mock_collection.find_one.side_effect = (
-            lambda flt: stored.get(flt["employee_id"])
+        self.mock_collection.find_one.side_effect = lambda flt: stored.get(
+            flt["employee_id"]
         )
         self.mock_collection.find.side_effect = lambda flt: list(stored.values())
 
@@ -1023,7 +1023,9 @@ class MigrateBiometricEncryptionCommandTest(TestCase):
             call_command("migrate_biometric_encryption")
         self.assertIn("BIOMETRIC_ENCRYPTION_KEY", str(ctx.exception))
 
-    @patch("biometrics.management.commands.migrate_biometric_encryption.MongoBiometricRepository")
+    @patch(
+        "biometrics.management.commands.migrate_biometric_encryption.MongoBiometricRepository"
+    )
     def test_command_dry_run_and_apply(self, mock_repo_cls):
         with override_settings(BIOMETRIC_ENCRYPTION_KEY=self.key):
             already_cipher = BiometricEncryptionService().encrypt_embeddings(
@@ -1063,7 +1065,10 @@ class MigrateBiometricEncryptionCommandTest(TestCase):
             out_dry = StringIO()
             call_command("migrate_biometric_encryption", dry_run=True, stdout=out_dry)
             mock_repo.collection.update_one.assert_not_called()
-            self.assertIn("[DRY RUN] Checked 3 documents: 1 encrypted, 1 already encrypted, 1 empty.", out_dry.getvalue())
+            self.assertIn(
+                "[DRY RUN] Checked 3 documents: 1 encrypted, 1 already encrypted, 1 empty.",
+                out_dry.getvalue(),
+            )
 
             # 2) Real run updates only the plaintext document with valid ciphertext
             out_apply = StringIO()

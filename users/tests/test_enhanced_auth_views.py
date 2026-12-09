@@ -427,9 +427,7 @@ class BiometricVerificationViewTest(TestCase):
 
     @patch("users.enhanced_auth_views.mongo_biometric_repository")
     @patch("users.enhanced_auth_views.face_processor")
-    def test_biometric_verification_failed_401(
-        self, mock_face_processor, mock_repo
-    ):
+    def test_biometric_verification_failed_401(self, mock_face_processor, mock_repo):
         """Test biometric verification failure - 401 Unauthorized"""
         self.client.credentials(
             HTTP_AUTHORIZATION=f"DeviceToken {self.device_token.token}"
@@ -453,9 +451,7 @@ class BiometricVerificationViewTest(TestCase):
 
     @patch("users.enhanced_auth_views.mongo_biometric_repository")
     @patch("users.enhanced_auth_views.face_processor")
-    def test_biometric_verification_mismatch_401(
-        self, mock_face_processor, mock_repo
-    ):
+    def test_biometric_verification_mismatch_401(self, mock_face_processor, mock_repo):
         """Test biometric verification with employee mismatch - 401 Unauthorized"""
         self.client.credentials(
             HTTP_AUTHORIZATION=f"DeviceToken {self.device_token.token}"
@@ -484,9 +480,7 @@ class BiometricVerificationViewTest(TestCase):
 
     @patch("users.enhanced_auth_views.mongo_biometric_repository")
     @patch("users.enhanced_auth_views.face_processor")
-    def test_biometric_verification_success_200(
-        self, mock_face_processor, mock_repo
-    ):
+    def test_biometric_verification_success_200(self, mock_face_processor, mock_repo):
         """Test successful biometric verification - 200 OK"""
         self.client.credentials(
             HTTP_AUTHORIZATION=f"DeviceToken {self.device_token.token}"

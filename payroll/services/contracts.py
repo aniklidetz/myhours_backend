@@ -108,8 +108,12 @@ class DailyPayrollBreakdown(TypedDict, total=False):
     overtime_150_pay: Decimal
     # Premium day payments (Sabbath OR Holiday)
     premium_day_regular_pay: Decimal  # Regular premium day pay at 150%
-    premium_day_overtime_175_pay: Decimal  # First 2 premium day OT hours payment at 175%
-    premium_day_overtime_200_pay: Decimal  # Additional premium day OT hours payment at 200%
+    premium_day_overtime_175_pay: (
+        Decimal  # First 2 premium day OT hours payment at 175%
+    )
+    premium_day_overtime_200_pay: (
+        Decimal  # Additional premium day OT hours payment at 200%
+    )
     night_shift_pay: Decimal
 
     # Aggregated values for DailyPayrollCalculation

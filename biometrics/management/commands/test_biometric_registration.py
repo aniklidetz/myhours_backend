@@ -56,9 +56,7 @@ class Command(BaseCommand):
             self.stdout.write("Saving test embeddings to MongoDB...")
 
             # Save embeddings
-            mongodb_id = mongo_repo.save_face_embeddings(
-                employee_id, test_embeddings
-            )
+            mongodb_id = mongo_repo.save_face_embeddings(employee_id, test_embeddings)
 
             if mongodb_id:
                 self.stdout.write(

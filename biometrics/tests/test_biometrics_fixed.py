@@ -160,7 +160,9 @@ class BiometricAPITest(BaseAPITestCase):
         "biometrics.services.enhanced_biometric_service.enhanced_biometric_service.register_biometric"
     )
     @patch("biometrics.services.face_processor.face_processor.process_images")
-    def test_face_registration_success(self, mock_process_images, mock_register_biometric):
+    def test_face_registration_success(
+        self, mock_process_images, mock_register_biometric
+    ):
         """Test successful face registration with high quality image"""
         # The view processes images via face_processor.process_images
         mock_process_images.return_value = {
@@ -215,7 +217,9 @@ class BiometricAPITest(BaseAPITestCase):
         self, mock_find_matching, mock_get_embeddings
     ):
         """Test successful face recognition check-in (real recognition path, mocked engine)"""
-        mock_get_embeddings.return_value = [(self.employee.id, [{"vector": [0.1] * 128}])]
+        mock_get_embeddings.return_value = [
+            (self.employee.id, [{"vector": [0.1] * 128}])
+        ]
         mock_find_matching.return_value = {
             "success": True,
             "employee_id": self.employee.id,

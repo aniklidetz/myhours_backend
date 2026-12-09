@@ -42,7 +42,9 @@ class PremiumDayRefactorTest(TestCase):
         )
 
         self.monthly_user = User.objects.create_user(
-            username="monthly_pd", email="monthly_pd@example.com", password="password123"
+            username="monthly_pd",
+            email="monthly_pd@example.com",
+            password="password123",
         )
         self.monthly_emp = Employee.objects.create(
             user=self.monthly_user,

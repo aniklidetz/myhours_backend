@@ -44,9 +44,7 @@ class Command(BaseCommand):
             user = employee.user
 
             # Get MongoDB data
-            mongo_data = mongo_repo.collection.find_one(
-                {"employee_id": employee.id}
-            )
+            mongo_data = mongo_repo.collection.find_one({"employee_id": employee.id})
 
             self.stdout.write(
                 f"\nEmployee: {employee.get_full_name()} (ID: {employee.id})"
@@ -82,9 +80,7 @@ class Command(BaseCommand):
 
                 # Check if document exists under user.id
                 if user.id != employee.id:
-                    wrong_doc = mongo_repo.collection.find_one(
-                        {"employee_id": user.id}
-                    )
+                    wrong_doc = mongo_repo.collection.find_one({"employee_id": user.id})
                     if wrong_doc:
                         self.stdout.write(
                             self.style.WARNING(

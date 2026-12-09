@@ -23,9 +23,9 @@ from users.models import Employee
 
 def make_png_data_uri(size=64):
     """Build a real PNG data URI that passes FaceRegistrationSerializer validation."""
-    import numpy as np
     from io import BytesIO
 
+    import numpy as np
     from PIL import Image
 
     pixels = np.random.RandomState(42).randint(0, 255, (size, size, 3), dtype=np.uint8)

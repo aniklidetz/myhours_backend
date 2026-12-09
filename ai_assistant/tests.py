@@ -5,10 +5,11 @@ from datetime import date, datetime
 from decimal import Decimal
 from unittest.mock import patch
 
+from rest_framework.test import APIClient
+
 from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
 from django.utils import timezone
-from rest_framework.test import APIClient
 
 from ai_assistant.services.bedrock_api_service import _transform_for_lambda
 from ai_assistant.services.real_data import get_real_salary_data
@@ -151,7 +152,9 @@ class AIAssistantRealDataTest(TestCase):
 
         data = get_real_salary_data(self.employee.id, "2025-10-06")
         self.assertEqual(data["summary"]["premium_day_regular_hours"], Decimal("7.00"))
-        self.assertEqual(data["summary"]["premium_day_overtime_175_hours"], Decimal("1.00"))
+        self.assertEqual(
+            data["summary"]["premium_day_overtime_175_hours"], Decimal("1.00")
+        )
         self.assertEqual(data["summary"]["total_hours_worked"], Decimal("8.00"))
         self.assertEqual(len(data["raw_work_logs"]), 1)
         raw_log = data["raw_work_logs"][0]

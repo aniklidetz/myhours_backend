@@ -212,9 +212,12 @@ def test_page(request):
     GET /api/v1/ai-assistant/test/
     """
     if not settings.DEBUG:
-        return HttpResponseNotFound("AI Assistant test page is only available in DEBUG mode.")
+        return HttpResponseNotFound(
+            "AI Assistant test page is only available in DEBUG mode."
+        )
 
     from rest_framework.authtoken.models import Token
+
     from users.models import Employee
 
     # Get all active employees with a linked Django user and their salary info

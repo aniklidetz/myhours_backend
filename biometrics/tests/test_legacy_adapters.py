@@ -8,7 +8,6 @@ data migrated from legacy services and maintain backward compatibility.
 from unittest.mock import Mock, patch
 
 import pytest
-
 from cryptography.fernet import Fernet
 
 from django.contrib.auth.models import User
