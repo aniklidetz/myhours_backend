@@ -4,15 +4,24 @@ Focus on achieving 70%+ coverage for critical uncovered branches
 """
 
 import datetime
+from io import StringIO
 from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
 from bson import ObjectId
+from cryptography.fernet import Fernet
 from pymongo.errors import DuplicateKeyError, OperationFailure
 
-from django.test import TestCase
+from django.core.cache import cache
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import TestCase, override_settings
 
-from biometrics.services.mongodb_repository import MongoBiometricRepository
+from biometrics.services.encryption_service import BiometricEncryptionService
+from biometrics.services.mongodb_repository import (
+    BiometricEncryptionError,
+    MongoBiometricRepository,
+)
 
 
 class MongoBiometricRepositoryConnectionTest(TestCase):
@@ -117,6 +126,12 @@ class MongoBiometricRepositoryIndexTest(TestCase):
 
     def setUp(self):
         """Set up mock repository"""
+        self.test_key = Fernet.generate_key().decode("utf-8")
+        cache.clear()
+        self._override = override_settings(BIOMETRIC_ENCRYPTION_KEY=self.test_key)
+        self._override.enable()
+        self.addCleanup(self._override.disable)
+        self.addCleanup(cache.clear)
         self.repo = MongoBiometricRepository()
         self.mock_collection = MagicMock()
         self.repo.collection = self.mock_collection
@@ -210,6 +225,12 @@ class MongoBiometricRepositorySaveTest(TestCase):
 
     def setUp(self):
         """Set up mock repository"""
+        self.test_key = Fernet.generate_key().decode("utf-8")
+        cache.clear()
+        self._override = override_settings(BIOMETRIC_ENCRYPTION_KEY=self.test_key)
+        self._override.enable()
+        self.addCleanup(self._override.disable)
+        self.addCleanup(cache.clear)
         self.repo = MongoBiometricRepository()
         self.mock_collection = MagicMock()
         self.repo.collection = self.mock_collection
@@ -419,6 +440,12 @@ class MongoBiometricRepositoryGetTest(TestCase):
 
     def setUp(self):
         """Set up mock repository"""
+        self.test_key = Fernet.generate_key().decode("utf-8")
+        cache.clear()
+        self._override = override_settings(BIOMETRIC_ENCRYPTION_KEY=self.test_key)
+        self._override.enable()
+        self.addCleanup(self._override.disable)
+        self.addCleanup(cache.clear)
         self.repo = MongoBiometricRepository()
         self.mock_collection = MagicMock()
         self.repo.collection = self.mock_collection
@@ -509,6 +536,12 @@ class MongoBiometricRepositoryDeleteTest(TestCase):
 
     def setUp(self):
         """Set up mock repository"""
+        self.test_key = Fernet.generate_key().decode("utf-8")
+        cache.clear()
+        self._override = override_settings(BIOMETRIC_ENCRYPTION_KEY=self.test_key)
+        self._override.enable()
+        self.addCleanup(self._override.disable)
+        self.addCleanup(cache.clear)
         self.repo = MongoBiometricRepository()
         self.mock_collection = MagicMock()
         self.repo.collection = self.mock_collection
@@ -624,6 +657,12 @@ class MongoBiometricRepositoryStatisticsTest(TestCase):
 
     def setUp(self):
         """Set up mock repository"""
+        self.test_key = Fernet.generate_key().decode("utf-8")
+        cache.clear()
+        self._override = override_settings(BIOMETRIC_ENCRYPTION_KEY=self.test_key)
+        self._override.enable()
+        self.addCleanup(self._override.disable)
+        self.addCleanup(cache.clear)
         self.repo = MongoBiometricRepository()
         self.mock_collection = MagicMock()
         self.repo.collection = self.mock_collection
@@ -822,3 +861,220 @@ class MongoBiometricRepositoryExtensionTest(TestCase):
         else:
             # Method doesn't exist yet - this is expected for current implementation
             self.assertTrue(True, "restore_from_backup not implemented yet")
+
+
+class MongoBiometricRepositoryEncryptionTest(TestCase):
+    """Test GDPR Art. 9 at-rest encryption in MongoBiometricRepository (T5)"""
+
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.key_a = Fernet.generate_key().decode("utf-8")
+        self.key_b = Fernet.generate_key().decode("utf-8")
+        self.repo = MongoBiometricRepository()
+        self.mock_collection = MagicMock()
+        self.repo.collection = self.mock_collection
+        self.sample_embeddings = [
+            {
+                "vector": [0.12, -0.34, 0.56, 0.78],
+                "quality_score": 0.94,
+                "angle": "frontal",
+                "created_at": "2026-12-08T12:00:00+00:00",
+            }
+        ]
+
+    def test_save_stores_ciphertext_not_plaintext_vectors(self):
+        """Writing embeddings stores Fernet ciphertext in MongoDB, never float vectors"""
+        stored_docs = {}
+
+        def fake_replace_one(flt, doc, upsert=False):
+            stored_docs[flt["employee_id"]] = doc
+            res = MagicMock()
+            res.upserted_id = ObjectId("507f1f77bcf86cd799439011")
+            res.modified_count = 0
+            return res
+
+        self.mock_collection.replace_one.side_effect = fake_replace_one
+        self.mock_collection.find_one.side_effect = (
+            lambda flt: stored_docs.get(flt["employee_id"])
+        )
+
+        with override_settings(BIOMETRIC_ENCRYPTION_KEY=self.key_a):
+            doc_id = self.repo.save_face_embeddings(42, self.sample_embeddings)
+
+        self.assertEqual(doc_id, "507f1f77bcf86cd799439011")
+        raw_doc = stored_docs[42]
+        self.assertIsInstance(raw_doc["embeddings"], str)
+        self.assertTrue(raw_doc["embeddings"].startswith("v1:"))
+        self.assertNotIn("0.12", raw_doc["embeddings"])
+        self.assertNotIn("-0.34", raw_doc["embeddings"])
+        self.assertEqual(raw_doc["embeddings_count"], 1)
+        self.assertTrue(raw_doc["is_encrypted"])
+        self.assertEqual(raw_doc["encryption_version"], "v1")
+
+    def test_save_normalizes_numpy_and_datetime_without_mutating_input(self):
+        """numpy vectors and datetime timestamps are serialized cleanly before encryption"""
+        stored = {}
+
+        def fake_replace_one(flt, doc, upsert=False):
+            stored["doc"] = doc
+            return MagicMock(
+                upserted_id=ObjectId("507f1f77bcf86cd799439012"), modified_count=0
+            )
+
+        self.mock_collection.replace_one.side_effect = fake_replace_one
+        self.mock_collection.find_one.side_effect = lambda flt: stored.get("doc")
+
+        vec = np.array([0.25, 0.5, 0.75])
+        ts = datetime.datetime(2026, 12, 8, 10, 30, tzinfo=datetime.timezone.utc)
+        original = [{"vector": vec, "quality_score": 0.9, "created_at": ts}]
+
+        with override_settings(BIOMETRIC_ENCRYPTION_KEY=self.key_a):
+            self.repo.save_face_embeddings(7, original)
+            # Input was not mutated
+            self.assertIsInstance(original[0]["vector"], np.ndarray)
+            # Round-trip returns clean Python list and ISO string
+            retrieved = self.repo.get_face_embeddings(7)
+
+        self.assertEqual(retrieved[0]["vector"], [0.25, 0.5, 0.75])
+        self.assertEqual(retrieved[0]["created_at"], ts.isoformat())
+
+    def test_roundtrip_read_across_all_read_methods(self):
+        """get_face_embeddings, get_all_active_embeddings, and find_matching_employee all decrypt"""
+        stored = {}
+
+        def fake_replace_one(flt, doc, upsert=False):
+            doc_with_id = {"_id": ObjectId("507f1f77bcf86cd799439013"), **doc}
+            stored[flt["employee_id"]] = doc_with_id
+            return MagicMock(upserted_id=doc_with_id["_id"], modified_count=0)
+
+        self.mock_collection.replace_one.side_effect = fake_replace_one
+        self.mock_collection.find_one.side_effect = (
+            lambda flt: stored.get(flt["employee_id"])
+        )
+        self.mock_collection.find.side_effect = lambda flt: list(stored.values())
+
+        with override_settings(BIOMETRIC_ENCRYPTION_KEY=self.key_a):
+            self.repo.save_face_embeddings(99, self.sample_embeddings)
+
+            single = self.repo.get_face_embeddings(99)
+            self.assertEqual(single, self.sample_embeddings)
+
+            all_active = self.repo.get_all_active_embeddings()
+            self.assertEqual(all_active, [(99, self.sample_embeddings)])
+
+            match = self.repo.find_matching_employee(
+                [0.12, -0.34, 0.56, 0.78], tolerance=0.6
+            )
+            self.assertIsNotNone(match)
+            self.assertEqual(match[0], 99)
+            self.assertAlmostEqual(match[1], 1.0, places=4)
+
+    @override_settings(BIOMETRIC_ENCRYPTION_KEY=None)
+    def test_save_without_encryption_key_refuses_to_write_plaintext(self):
+        """Without BIOMETRIC_ENCRYPTION_KEY, save raises BiometricEncryptionError and writes nothing"""
+        with self.assertRaises(BiometricEncryptionError) as ctx:
+            self.repo.save_face_embeddings(42, self.sample_embeddings)
+
+        self.assertIn("BIOMETRIC_ENCRYPTION_KEY", str(ctx.exception))
+        self.mock_collection.replace_one.assert_not_called()
+
+    def test_read_with_wrong_key_raises_clear_biometric_encryption_error(self):
+        """Decrypting with a wrong key raises BiometricEncryptionError across all read methods"""
+        with override_settings(BIOMETRIC_ENCRYPTION_KEY=self.key_a):
+            ciphertext = BiometricEncryptionService().encrypt_embeddings(
+                self.sample_embeddings
+            )
+
+        encrypted_doc = {
+            "employee_id": 42,
+            "embeddings": ciphertext,
+            "embeddings_count": 1,
+            "is_encrypted": True,
+            "is_active": True,
+        }
+        self.mock_collection.find_one.return_value = encrypted_doc
+        self.mock_collection.find.return_value = [encrypted_doc]
+
+        cache.clear()
+        with override_settings(BIOMETRIC_ENCRYPTION_KEY=self.key_b):
+            with self.assertRaises(BiometricEncryptionError) as ctx1:
+                self.repo.get_face_embeddings(42)
+            self.assertIn("Invalid encryption key", str(ctx1.exception))
+
+            with self.assertRaises(BiometricEncryptionError):
+                self.repo.get_all_active_embeddings()
+
+            with self.assertRaises(BiometricEncryptionError):
+                self.repo.find_matching_employee([0.12, -0.34, 0.56, 0.78])
+
+
+class MigrateBiometricEncryptionCommandTest(TestCase):
+    """Tests for python manage.py migrate_biometric_encryption"""
+
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.key = Fernet.generate_key().decode("utf-8")
+
+    @override_settings(BIOMETRIC_ENCRYPTION_KEY=None)
+    def test_command_fails_without_key(self):
+        with self.assertRaises(CommandError) as ctx:
+            call_command("migrate_biometric_encryption")
+        self.assertIn("BIOMETRIC_ENCRYPTION_KEY", str(ctx.exception))
+
+    @patch("biometrics.management.commands.migrate_biometric_encryption.MongoBiometricRepository")
+    def test_command_dry_run_and_apply(self, mock_repo_cls):
+        with override_settings(BIOMETRIC_ENCRYPTION_KEY=self.key):
+            already_cipher = BiometricEncryptionService().encrypt_embeddings(
+                [{"vector": [0.9, 0.8]}]
+            )
+
+        plaintext_doc = {
+            "_id": ObjectId("507f1f77bcf86cd799439021"),
+            "employee_id": 10,
+            "embeddings": [{"vector": [0.1, 0.2, 0.3], "quality_score": 0.9}],
+        }
+        encrypted_doc = {
+            "_id": ObjectId("507f1f77bcf86cd799439022"),
+            "employee_id": 11,
+            "embeddings": already_cipher,
+            "is_encrypted": True,
+        }
+        empty_doc = {
+            "_id": ObjectId("507f1f77bcf86cd799439023"),
+            "employee_id": 12,
+            "embeddings": [],
+        }
+
+        mock_repo = MagicMock()
+        mock_repo._normalize_embeddings_for_encryption = (
+            MongoBiometricRepository._normalize_embeddings_for_encryption
+        )
+        mock_repo.collection.find.return_value = [
+            plaintext_doc,
+            encrypted_doc,
+            empty_doc,
+        ]
+        mock_repo_cls.return_value = mock_repo
+
+        with override_settings(BIOMETRIC_ENCRYPTION_KEY=self.key):
+            # 1) Dry run must NOT modify MongoDB
+            out_dry = StringIO()
+            call_command("migrate_biometric_encryption", dry_run=True, stdout=out_dry)
+            mock_repo.collection.update_one.assert_not_called()
+            self.assertIn("[DRY RUN] Checked 3 documents: 1 encrypted, 1 already encrypted, 1 empty.", out_dry.getvalue())
+
+            # 2) Real run updates only the plaintext document with valid ciphertext
+            out_apply = StringIO()
+            call_command("migrate_biometric_encryption", stdout=out_apply)
+            mock_repo.collection.update_one.assert_called_once()
+            flt, update_op = mock_repo.collection.update_one.call_args[0]
+            self.assertEqual(flt, {"_id": plaintext_doc["_id"]})
+            new_fields = update_op["$set"]
+            self.assertTrue(new_fields["is_encrypted"])
+            self.assertEqual(new_fields["embeddings_count"], 1)
+            decrypted = BiometricEncryptionService().decrypt_embeddings(
+                new_fields["embeddings"]
+            )
+            self.assertEqual(decrypted, plaintext_doc["embeddings"])

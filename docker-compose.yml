@@ -25,6 +25,7 @@ services:
       - MONGO_PORT=27017
       - MONGO_DB=biometrics_db
       - MONGO_DB_NAME=biometrics_db
+      - BIOMETRIC_ENCRYPTION_KEY=${BIOMETRIC_ENCRYPTION_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -68,6 +69,7 @@ services:
       - MONGO_PORT=27017
       - MONGO_DB=biometrics_db
       - MONGO_DB_NAME=biometrics_db
+      - BIOMETRIC_ENCRYPTION_KEY=${BIOMETRIC_ENCRYPTION_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy

@@ -164,11 +164,16 @@ MONGO_HOST = config("MONGO_HOST", default="localhost")
 MONGO_PORT = config("MONGO_PORT", default=27017, cast=int)
 
 # Biometric encryption settings (GDPR Article 9 compliance)
-# In tests, this should be None to verify proper error handling
-if TESTING:
+# In tests/CI, this stays None so encryption error-handling tests stay deterministic
+_IS_CI_SETTINGS = os.getenv("DJANGO_SETTINGS_MODULE", "").endswith("settings_ci")
+if TESTING or _IS_CI_SETTINGS:
     BIOMETRIC_ENCRYPTION_KEY = None
 else:
     BIOMETRIC_ENCRYPTION_KEY = config("BIOMETRIC_ENCRYPTION_KEY", default=None)
+    if not DEBUG and not BIOMETRIC_ENCRYPTION_KEY:
+        raise ValueError(
+            "BIOMETRIC_ENCRYPTION_KEY must be set in production (DEBUG=False)"
+        )
 
 # Disable HTTPS redirect for tests
 if TESTING:

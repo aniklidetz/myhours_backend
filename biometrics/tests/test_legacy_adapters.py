@@ -9,8 +9,10 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from cryptography.fernet import Fernet
+
 from django.contrib.auth.models import User
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from biometrics.services.enhanced_biometric_service import EnhancedBiometricService
 from biometrics.services.mongodb_repository import MongoBiometricRepository
@@ -73,6 +75,7 @@ class LegacyDataCompatibilityTest(TestCase):
     @patch("biometrics.services.mongodb_repository.MongoBiometricRepository._connect")
     def test_embedding_format_compatibility(self, mock_connect):
         """Legacy flat array should be compatible with modern embeddings list"""
+        test_key = Fernet.generate_key().decode("utf-8")
         repo = MongoBiometricRepository()
 
         # Mock collection
@@ -104,11 +107,16 @@ class LegacyDataCompatibilityTest(TestCase):
             "is_active": True,
         }
 
-        result = repo.save_face_embeddings(self.employee.id, modern_embeddings)
+        with override_settings(BIOMETRIC_ENCRYPTION_KEY=test_key):
+            result = repo.save_face_embeddings(self.employee.id, modern_embeddings)
 
-        # Verify save was successful
+        # Verify save was successful and stored encrypted
         self.assertIsNotNone(result)
         mock_collection.replace_one.assert_called_once()
+        saved_doc = mock_collection.replace_one.call_args[0][1]
+        self.assertIsInstance(saved_doc["embeddings"], str)
+        self.assertTrue(saved_doc["embeddings"].startswith("v1:"))
+        self.assertTrue(saved_doc["is_encrypted"])
 
     @patch("biometrics.services.mongodb_repository.MongoBiometricRepository._connect")
     def test_get_all_active_embeddings_legacy_compatibility(self, mock_connect):

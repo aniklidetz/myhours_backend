@@ -15,7 +15,13 @@ from django.conf import settings
 
 from core.logging_utils import err_tag, hash_id, redact, safe_extra, safe_id
 
+from .encryption_service import BiometricEncryptionService
+
 logger = logging.getLogger("biometrics")
+
+
+class BiometricEncryptionError(ValueError):
+    """Raised when biometric embedding encryption or decryption fails."""
 
 
 class MongoBiometricRepository:
@@ -140,6 +146,55 @@ class MongoBiometricRepository:
                 f"Failed to create indexes: {err_tag(e)}"
             )  # lgtm[py/clear-text-logging-sensitive-data]
 
+    @staticmethod
+    def _normalize_embeddings_for_encryption(embeddings: List[Dict]) -> List[Dict]:
+        """Convert numpy arrays and datetimes to JSON-serializable values without mutating input."""
+        normalized: List[Dict] = []
+        for item in embeddings:
+            if not isinstance(item, dict):
+                raise BiometricEncryptionError("Each embedding entry must be a dict")
+            entry = dict(item)
+            vector = entry.get("vector")
+            if isinstance(vector, np.ndarray):
+                entry["vector"] = vector.tolist()
+            created_at = entry.get("created_at")
+            if isinstance(created_at, (datetime.datetime, datetime.date)):
+                entry["created_at"] = created_at.isoformat()
+            normalized.append(entry)
+        return normalized
+
+    def _encrypt_embeddings(self, embeddings: List[Dict]) -> Tuple[str, str]:
+        """Encrypt embeddings list and return (ciphertext, encryption_version)."""
+        try:
+            normalized = self._normalize_embeddings_for_encryption(embeddings)
+            service = BiometricEncryptionService()
+            encrypted = service.encrypt_embeddings(normalized)
+            return encrypted, service.ENCRYPTION_VERSION
+        except BiometricEncryptionError:
+            raise
+        except ValueError as e:
+            raise BiometricEncryptionError(str(e)) from e
+
+    def _decode_embeddings(self, document: Dict) -> List[Dict]:
+        """Decode embeddings from a MongoDB document (decrypting ciphertext or reading legacy list)."""
+        raw = document.get("embeddings")
+        if raw is None or raw == [] or raw == "":
+            return []
+        if isinstance(raw, str):
+            try:
+                service = BiometricEncryptionService()
+                return service.decrypt_embeddings(raw)
+            except ValueError as e:
+                raise BiometricEncryptionError(str(e)) from e
+        if isinstance(raw, list):
+            logger.warning(
+                "Unencrypted embeddings found in MongoDB; run migrate_biometric_encryption"
+            )
+            return raw
+        raise BiometricEncryptionError(
+            f"Unexpected embeddings format in MongoDB: {type(raw).__name__}"
+        )
+
     def save_face_embeddings(
         self, employee_id: int, embeddings: List[Dict]
     ) -> Optional[str]:
@@ -172,12 +227,17 @@ class MongoBiometricRepository:
             extra=safe_extra({"emp": safe_id(employee_id), "count": len(embeddings)}),
         )
 
+        encrypted_embeddings, encryption_version = self._encrypt_embeddings(embeddings)
+
         try:
-            # Prepare document
+            # Prepare document (embeddings stored encrypted at rest)
             now = datetime.datetime.now(datetime.timezone.utc)
             document = {
                 "employee_id": employee_id,
-                "embeddings": embeddings,
+                "embeddings": encrypted_embeddings,
+                "embeddings_count": len(embeddings),
+                "is_encrypted": True,
+                "encryption_version": encryption_version,
                 "metadata": {
                     "algorithm": "dlib_face_recognition_resnet_model_v1",
                     "version": "1.0",
@@ -215,9 +275,12 @@ class MongoBiometricRepository:
             # Verify the document was saved correctly
             saved_doc = self.collection.find_one({"employee_id": employee_id})
             if saved_doc and saved_doc.get("embeddings"):
+                saved_count = saved_doc.get("embeddings_count")
+                if saved_count is None and isinstance(saved_doc["embeddings"], list):
+                    saved_count = len(saved_doc["embeddings"])
                 logger.debug(
                     "Verification passed",
-                    extra=safe_extra({"count": len(saved_doc["embeddings"])}),
+                    extra=safe_extra({"count": saved_count or len(embeddings)}),
                 )
                 return document_id
             else:
@@ -259,7 +322,7 @@ class MongoBiometricRepository:
             )
 
             if document:
-                embeddings = document.get("embeddings", [])
+                embeddings = self._decode_embeddings(document)
                 logger.debug(
                     "Retrieved embeddings",
                     extra=safe_extra(
@@ -274,6 +337,8 @@ class MongoBiometricRepository:
                 )
                 return None
 
+        except BiometricEncryptionError:
+            raise
         except Exception as e:
 
             logger.error(
@@ -329,7 +394,7 @@ class MongoBiometricRepository:
             cursor = self.collection.find({"is_active": True})
             for document in cursor:
                 employee_id = document.get("employee_id")
-                embeddings = document.get("embeddings", [])
+                embeddings = self._decode_embeddings(document)
 
                 if employee_id and embeddings:
                     results.append((employee_id, embeddings))
@@ -340,6 +405,8 @@ class MongoBiometricRepository:
             logger.info(f"Loaded embeddings for {len(results)} employees")
             return results
 
+        except BiometricEncryptionError:
+            raise
         except Exception as e:
             logger.error(f"Failed to get all active embeddings: {err_tag(e)}")
             return []
@@ -369,7 +436,7 @@ class MongoBiometricRepository:
 
             for document in cursor:
                 employee_id = document.get("employee_id")
-                embeddings = document.get("embeddings", [])
+                embeddings = self._decode_embeddings(document)
 
                 for embedding_data in embeddings:
                     stored_encoding = embedding_data.get("vector", [])
@@ -411,6 +478,8 @@ class MongoBiometricRepository:
 
             return best_match
 
+        except BiometricEncryptionError:
+            raise
         except Exception as e:
 
             logger.error(
@@ -519,10 +588,20 @@ class MongoBiometricRepository:
             total_docs = self.collection.count_documents({})
             active_docs = self.collection.count_documents({"is_active": True})
 
-            # Count total embeddings in active documents
+            # Count total embeddings in active documents (supports encrypted strings and legacy arrays)
             pipeline = [
                 {"$match": {"is_active": True}},
-                {"$project": {"embeddings_count": {"$size": "$embeddings"}}},
+                {
+                    "$project": {
+                        "embeddings_count": {
+                            "$cond": [
+                                {"$isArray": "$embeddings"},
+                                {"$size": "$embeddings"},
+                                {"$ifNull": ["$embeddings_count", 0]},
+                            ]
+                        }
+                    }
+                },
                 {"$group": {"_id": None, "total": {"$sum": "$embeddings_count"}}},
             ]
 
