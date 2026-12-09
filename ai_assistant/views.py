@@ -12,6 +12,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from django.conf import settings
+from django.http import HttpResponseNotFound
 from django.shortcuts import render
 
 from .services.bedrock_api_service import invoke_ai_explainer_lambda
@@ -162,14 +164,10 @@ class SalaryExplanationView(APIView):
             if employee:
                 return employee.id
         except Exception:
-            pass
+            logger.exception("Error resolving Employee for user %s", user.id)
 
-        # Fallback for MVP: use user.id
-        # This allows testing without full Employee setup
-        logger.warning(
-            f"No Employee found for user {user.id}, using user.id as fallback"
-        )
-        return user.id
+        logger.warning("No Employee profile found for user %s", user.id)
+        return None
 
 
 class SalaryExplanationHealthView(APIView):
@@ -209,8 +207,56 @@ class SalaryExplanationHealthView(APIView):
 
 def test_page(request):
     """
-    Test page for AI Assistant demo.
+    Test page for AI Assistant demo (development only).
 
     GET /api/v1/ai-assistant/test/
     """
-    return render(request, "ai_assistant/test.html")
+    if not settings.DEBUG:
+        return HttpResponseNotFound(
+            "AI Assistant test page is only available in DEBUG mode."
+        )
+
+    from rest_framework.authtoken.models import Token
+
+    from users.models import Employee
+
+    # Get all active employees with a linked Django user and their salary info
+    employees = (
+        Employee.objects.filter(is_active=True, user__isnull=False)
+        .select_related("user")
+        .prefetch_related("salaries")
+    )
+
+    # Build employee data with tokens
+    employee_data = []
+    for emp in employees:
+        # Get or create token
+        token, _ = Token.objects.get_or_create(user=emp.user)
+
+        # Get salary info
+        salary = emp.salaries.filter(is_active=True).first()
+        if salary:
+            if salary.calculation_type == "hourly":
+                rate_display = f"{salary.hourly_rate} NIS/hr"
+                calc_type = "Hourly"
+            else:
+                rate_display = f"{salary.base_salary} NIS/mo"
+                calc_type = "Monthly"
+        else:
+            rate_display = "No salary"
+            calc_type = "Unknown"
+
+        employee_data.append(
+            {
+                "id": emp.id,
+                "name": f"{emp.first_name} {emp.last_name}",
+                "calculation_type": calc_type,
+                "rate_display": rate_display,
+                "token": token.key,
+            }
+        )
+
+    # Sort by name
+    employee_data.sort(key=lambda x: x["name"])
+
+    return render(request, "ai_assistant/test.html", {"employees": employee_data})

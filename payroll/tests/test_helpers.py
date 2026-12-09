@@ -38,6 +38,9 @@ def create_shabbat_for_date(saturday_date):
         name="Shabbat",
         defaults={
             "is_shabbat": True,
+            # Holiday.is_holiday defaults to True; real Shabbat records (Hebcal sync)
+            # have is_holiday=False. Without this the whole Friday is paid as a holiday.
+            "is_holiday": False,
             "start_time": friday_start,
             "end_time": friday_end,
         },
@@ -56,6 +59,7 @@ def create_shabbat_for_date(saturday_date):
         name="Shabbat",
         defaults={
             "is_shabbat": True,
+            "is_holiday": False,
             "start_time": saturday_start,
             "end_time": saturday_end,
         },

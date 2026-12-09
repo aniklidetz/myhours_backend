@@ -398,25 +398,34 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
         self._api_usage["redis_cache_misses"] += 1
         holidays_dict = {}
 
-        # Import date for use throughout method
-        from datetime import date
+        # Import date and timedelta for use throughout method
+        from datetime import date, timedelta
 
-        # 1. Get database holidays
+        # 1. Get database holidays (include ±1 day for cross-midnight / month-boundary shifts)
         first_day = date(self._year, self._month, 1)
         last_day = date(
             self._year, self._month, calendar.monthrange(self._year, self._month)[1]
         )
 
         db_holidays = Holiday.objects.filter(
-            date__gte=first_day, date__lte=last_day, is_holiday=True
-        ).values("date", "name")
+            date__gte=first_day - timedelta(days=1),
+            date__lte=last_day + timedelta(days=1),
+            is_holiday=True,
+        ).values("date", "name", "start_time", "end_time")
 
         for holiday in db_holidays:
-            holidays_dict[holiday["date"]] = {
+            entry = {
                 "name": holiday["name"],
                 "is_paid": True,  # Assume all holidays are paid
                 "source": "database",
             }
+            if holiday.get("start_time") is not None:
+                st = holiday["start_time"]
+                entry["start_time"] = st.isoformat() if hasattr(st, "isoformat") else st
+            if holiday.get("end_time") is not None:
+                et = holiday["end_time"]
+                entry["end_time"] = et.isoformat() if hasattr(et, "isoformat") else et
+            holidays_dict[holiday["date"]] = entry
 
         # 2. Sync with API if not in fast mode
         if not self._fast_mode:
@@ -444,11 +453,26 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
                     # HolidayUtilityService returns Holiday model instances
                     holiday_date = api_holiday.date
                     if holiday_date not in holidays_dict:
-                        holidays_dict[holiday_date] = {
+                        api_entry = {
                             "name": api_holiday.name,
                             "is_paid": True,  # Default to paid since Holiday model doesn't have is_paid field
                             "source": "integrations",
                         }
+                        api_start = getattr(api_holiday, "start_time", None)
+                        api_end = getattr(api_holiday, "end_time", None)
+                        if api_start is not None:
+                            api_entry["start_time"] = (
+                                api_start.isoformat()
+                                if hasattr(api_start, "isoformat")
+                                else api_start
+                            )
+                        if api_end is not None:
+                            api_entry["end_time"] = (
+                                api_end.isoformat()
+                                if hasattr(api_end, "isoformat")
+                                else api_end
+                            )
+                        holidays_dict[holiday_date] = api_entry
             except Exception as e:
                 logger.warning(f"Holiday sync via integrations failed: {e}")
                 self._warnings.append(f"Holiday service unavailable: {e}")
@@ -574,34 +598,36 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
                 Decimal(str(shift_result.get("regular_pay", 0)))
                 + Decimal(str(shift_result.get("overtime_125_pay", 0)))
                 + Decimal(str(shift_result.get("overtime_150_pay", 0)))
-                + Decimal(str(shift_result.get("sabbath_regular_pay", 0)))
-                + Decimal(str(shift_result.get("sabbath_overtime_175_pay", 0)))
-                + Decimal(str(shift_result.get("sabbath_overtime_200_pay", 0)))
-                + Decimal(str(shift_result.get("holiday_pay", 0)))
+                + Decimal(str(shift_result.get("premium_day_regular_pay", 0)))
+                + Decimal(str(shift_result.get("premium_day_overtime_175_pay", 0)))
+                + Decimal(str(shift_result.get("premium_day_overtime_200_pay", 0)))
             )
 
             # Calculate base_pay (regular rate components) and bonus_pay (premium components)
             shift_base_pay = Decimal(str(shift_result.get("regular_pay", 0))) + Decimal(
-                str(shift_result.get("holiday_pay", 0))
+                str(shift_result.get("premium_day_regular_pay", 0))
             )
             shift_bonus_pay = (
                 Decimal(str(shift_result.get("overtime_125_pay", 0)))
                 + Decimal(str(shift_result.get("overtime_150_pay", 0)))
-                + Decimal(str(shift_result.get("sabbath_regular_pay", 0)))
-                + Decimal(str(shift_result.get("sabbath_overtime_175_pay", 0)))
-                + Decimal(str(shift_result.get("sabbath_overtime_200_pay", 0)))
+                + Decimal(str(shift_result.get("premium_day_overtime_175_pay", 0)))
+                + Decimal(str(shift_result.get("premium_day_overtime_200_pay", 0)))
             )
 
-            # Determine if shift is on sabbath or holiday
+            # Determine if shift is on sabbath or holiday using exact critical-points attribution
             work_date = log.check_in.date()
-            is_holiday = work_date in holidays
-            # Check if shift has any sabbath hours (Shabbat starts Friday evening)
-            sabbath_hours_total = (
+            shift_sabbath_hours = (
                 Decimal(str(shift_result.get("sabbath_regular_hours", 0)))
                 + Decimal(str(shift_result.get("sabbath_overtime_175_hours", 0)))
                 + Decimal(str(shift_result.get("sabbath_overtime_200_hours", 0)))
             )
-            is_sabbath = sabbath_hours_total > 0
+            shift_holiday_hours = (
+                Decimal(str(shift_result.get("holiday_regular_hours", 0)))
+                + Decimal(str(shift_result.get("holiday_overtime_175_hours", 0)))
+                + Decimal(str(shift_result.get("holiday_overtime_200_hours", 0)))
+            )
+            is_sabbath = shift_sabbath_hours > 0
+            is_holiday = shift_holiday_hours > 0
 
             # Store daily result for this shift
             daily_results.append(
@@ -615,15 +641,15 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
                     overtime_150_hours=Decimal(
                         str(shift_result.get("overtime_150_hours", 0))
                     ),
-                    holiday_hours=Decimal(str(shift_result.get("holiday_hours", 0))),
-                    sabbath_regular_hours=Decimal(
-                        str(shift_result.get("sabbath_regular_hours", 0))
+                    # Premium day hours (Sabbath OR Holiday)
+                    premium_day_regular_hours=Decimal(
+                        str(shift_result.get("premium_day_regular_hours", 0))
                     ),
-                    sabbath_overtime_175_hours=Decimal(
-                        str(shift_result.get("sabbath_overtime_175_hours", 0))
+                    premium_day_overtime_175_hours=Decimal(
+                        str(shift_result.get("premium_day_overtime_175_hours", 0))
                     ),
-                    sabbath_overtime_200_hours=Decimal(
-                        str(shift_result.get("sabbath_overtime_200_hours", 0))
+                    premium_day_overtime_200_hours=Decimal(
+                        str(shift_result.get("premium_day_overtime_200_hours", 0))
                     ),
                     night_shift_hours=Decimal(
                         str(shift_result.get("night_shift_hours", 0))
@@ -635,15 +661,15 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
                     overtime_150_pay=Decimal(
                         str(shift_result.get("overtime_150_pay", 0))
                     ),
-                    holiday_pay=Decimal(str(shift_result.get("holiday_pay", 0))),
-                    sabbath_regular_pay=Decimal(
-                        str(shift_result.get("sabbath_regular_pay", 0))
+                    # Premium day payments (Sabbath OR Holiday)
+                    premium_day_regular_pay=Decimal(
+                        str(shift_result.get("premium_day_regular_pay", 0))
                     ),
-                    sabbath_overtime_175_pay=Decimal(
-                        str(shift_result.get("sabbath_overtime_175_pay", 0))
+                    premium_day_overtime_175_pay=Decimal(
+                        str(shift_result.get("premium_day_overtime_175_pay", 0))
                     ),
-                    sabbath_overtime_200_pay=Decimal(
-                        str(shift_result.get("sabbath_overtime_200_pay", 0))
+                    premium_day_overtime_200_pay=Decimal(
+                        str(shift_result.get("premium_day_overtime_200_pay", 0))
                     ),
                     night_shift_pay=Decimal(
                         str(shift_result.get("night_shift_pay", 0))
@@ -670,10 +696,9 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
             total_result["regular_pay"]
             + total_result["overtime_125_pay"]
             + total_result["overtime_150_pay"]
-            + total_result["sabbath_regular_pay"]
-            + total_result["sabbath_overtime_175_pay"]
-            + total_result["sabbath_overtime_200_pay"]
-            + total_result["holiday_pay"]
+            + total_result["premium_day_regular_pay"]
+            + total_result["premium_day_overtime_175_pay"]
+            + total_result["premium_day_overtime_200_pay"]
         )
 
         # Build detailed breakdown using accumulated results
@@ -690,11 +715,27 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
             overtime_150_hours=float(total_result["overtime_150_hours"]),
             overtime_150_rate=float(hourly_rate * self.OVERTIME_RATE_150),
             overtime_150_pay=float(total_result["overtime_150_pay"]),
-            # Sabbath regular (150%)
+            # Unified premium day breakdown (Sabbath OR Holiday)
+            premium_day_regular_hours=float(total_result["premium_day_regular_hours"]),
+            premium_day_regular_pay=float(total_result["premium_day_regular_pay"]),
+            premium_day_overtime_175_hours=float(
+                total_result["premium_day_overtime_175_hours"]
+            ),
+            premium_day_overtime_175_pay=float(
+                total_result["premium_day_overtime_175_pay"]
+            ),
+            premium_day_overtime_200_hours=float(
+                total_result["premium_day_overtime_200_hours"]
+            ),
+            premium_day_overtime_200_pay=float(
+                total_result["premium_day_overtime_200_pay"]
+            ),
+            # Sabbath regular & overtime (accurate Sabbath-only attribution)
             sabbath_hours=float(total_result["sabbath_regular_hours"]),
             sabbath_rate=float(hourly_rate * self.SABBATH_RATE),
             sabbath_pay=float(total_result["sabbath_regular_pay"]),
-            # Sabbath overtime
+            sabbath_regular_hours=float(total_result["sabbath_regular_hours"]),
+            sabbath_regular_pay=float(total_result["sabbath_regular_pay"]),
             sabbath_overtime_175_hours=float(
                 total_result["sabbath_overtime_175_hours"]
             ),
@@ -709,10 +750,10 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
                 hourly_rate * self.SABBATH_OVERTIME_RATE_200
             ),
             sabbath_overtime_200_pay=float(total_result["sabbath_overtime_200_pay"]),
-            # Holiday work
-            holiday_hours=float(total_result["holiday_hours"]),
+            # Holiday work (accurate Holiday regular hours/pay at 150% HOLIDAY_RATE)
+            holiday_hours=float(total_result["holiday_regular_hours"]),
             holiday_rate=float(hourly_rate * self.HOLIDAY_RATE),
-            holiday_pay=float(total_result["holiday_pay"]),
+            holiday_pay=float(total_result["holiday_regular_pay"]),
             # Night shift tracking (diagnostic)
             night_shift_hours=float(
                 total_result.get("night_shift_hours", Decimal("0"))
@@ -724,10 +765,9 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
                 total_result["regular_hours"]
                 + total_result["overtime_125_hours"]
                 + total_result["overtime_150_hours"]
-                + total_result["sabbath_regular_hours"]
-                + total_result["sabbath_overtime_175_hours"]
-                + total_result["sabbath_overtime_200_hours"]
-                + total_result["holiday_hours"]
+                + total_result["premium_day_regular_hours"]
+                + total_result["premium_day_overtime_175_hours"]
+                + total_result["premium_day_overtime_200_hours"]
             ),
         )
 
@@ -736,10 +776,9 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
             total_result["regular_hours"]
             + total_result["overtime_125_hours"]
             + total_result["overtime_150_hours"]
-            + total_result["sabbath_regular_hours"]
-            + total_result["sabbath_overtime_175_hours"]
-            + total_result["sabbath_overtime_200_hours"]
-            + total_result["holiday_hours"]
+            + total_result["premium_day_regular_hours"]
+            + total_result["premium_day_overtime_175_hours"]
+            + total_result["premium_day_overtime_200_hours"]
         )
 
         return PayrollResult(
@@ -751,7 +790,7 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
             shabbat_hours=total_result["sabbath_regular_hours"]
             + total_result["sabbath_overtime_175_hours"]
             + total_result["sabbath_overtime_200_hours"],
-            holiday_hours=total_result["holiday_hours"],  # Aggregate holiday hours
+            holiday_hours=total_result["holiday_regular_hours"],
             night_hours=total_result.get(
                 "night_hours", Decimal("0")
             ),  # Total night hours (22:00-06:00)
@@ -765,6 +804,67 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
             },
             daily_results=daily_results,
         )
+
+    @staticmethod
+    def _extract_holiday_intervals(holidays, target_tz, local_tz):
+        """
+        Build timezone-aware [start, end) intervals for all holidays in ``holidays``.
+
+        If a holiday record provides ``start_time`` / ``end_time``, those exact timestamps
+        are used; otherwise the missing boundary falls back to local Israeli midnight
+        [00:00, 24:00) of ``holiday_date`` for backward compatibility.
+        """
+        from datetime import date as date_cls
+        from datetime import datetime, time, timedelta
+
+        intervals = []
+        if not holidays:
+            return intervals
+
+        def _parse_bound(raw_val, default_local_dt):
+            if raw_val is None:
+                dt = default_local_dt
+            elif isinstance(raw_val, str):
+                dt = datetime.fromisoformat(raw_val.replace("Z", "+00:00"))
+            elif isinstance(raw_val, datetime):
+                dt = raw_val
+            else:
+                dt = default_local_dt
+
+            if dt.tzinfo is None:
+                dt = local_tz.localize(dt)
+            if target_tz is not None and dt.tzinfo != target_tz:
+                dt = dt.astimezone(target_tz)
+            return dt
+
+        for raw_date, info in holidays.items():
+            if isinstance(info, dict):
+                if info.get("is_holiday") is False:
+                    continue
+                raw_start = info.get("start_time")
+                raw_end = info.get("end_time")
+            else:
+                if getattr(info, "is_holiday", True) is False:
+                    continue
+                raw_start = getattr(info, "start_time", None)
+                raw_end = getattr(info, "end_time", None)
+
+            h_date = (
+                date_cls.fromisoformat(raw_date)
+                if isinstance(raw_date, str)
+                else raw_date
+            )
+            default_start = local_tz.localize(datetime.combine(h_date, time.min))
+            default_end = local_tz.localize(
+                datetime.combine(h_date + timedelta(days=1), time.min)
+            )
+
+            h_start = _parse_bound(raw_start, default_start)
+            h_end = _parse_bound(raw_end, default_end)
+            if h_start < h_end:
+                intervals.append((h_start, h_end))
+
+        return intervals
 
     def _calculate_shift_critical_points(
         self,
@@ -866,6 +966,16 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
         if shift_start_datetime <= sabbath_end <= shift_end_datetime:
             critical_points.append(sabbath_end)
 
+        # Add Holiday boundaries [start_time, end_time) if they intersect with shift
+        holiday_intervals = self._extract_holiday_intervals(
+            holidays, shift_start_datetime.tzinfo, local_tz
+        )
+        for h_start, h_end in holiday_intervals:
+            if shift_start_datetime < h_start < shift_end_datetime:
+                critical_points.append(h_start)
+            if shift_start_datetime < h_end < shift_end_datetime:
+                critical_points.append(h_end)
+
         # Analyze shift-Sabbath intersection for critical points
 
         # Add norm achievement point
@@ -910,10 +1020,11 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
             segment_midpoint = segment_start + (segment_end - segment_start) / 2
             is_in_sabbath = sabbath_start <= segment_midpoint < sabbath_end
 
-            # Check if segment is within a holiday
-            is_in_holiday = False
-            if holidays and segment_midpoint.date() in holidays:
-                is_in_holiday = True
+            # Check if segment is within any holiday interval [start_time, end_time)
+            is_in_holiday = any(
+                h_start <= segment_midpoint < h_end
+                for h_start, h_end in holiday_intervals
+            )
 
             # Determine overtime level based on hours worked so far
             # Use small epsilon to handle floating point precision issues
@@ -928,65 +1039,38 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
             is_overtime_2 = hours_worked_so_far >= tier2_threshold - epsilon
 
             # Select final rate based on territory and overtime level
-            # Priority: Sabbath > Holiday > Regular day
-            if is_in_sabbath:
-                # --- ИСПРАВЛЕНИЕ: Пересчитываем thresholds для Sabbath с учетом applicable_daily_norm ---
-                # Для Sabbath используем правильную норму (7.0 для ночных смен, 8.6 для дневных)
-                sabbath_tier2_threshold = (
+            # Priority: Premium days (Sabbath OR Holiday) > Regular day
+            if is_in_sabbath or is_in_holiday:
+                # Premium days (Sabbath/Holiday) use same payment logic
+                # Use applicable_daily_norm (7.0 for night shifts, 8.6 for day shifts)
+                premium_tier2_threshold = (
                     applicable_daily_norm + self.OVERTIME_TIER1_HOURS
                 )
-                is_regular_time_sabbath = (
+                is_regular_time_premium = (
                     hours_worked_so_far < applicable_daily_norm - epsilon
                 )
-                is_overtime_1_sabbath = (
+                is_overtime_1_premium = (
                     hours_worked_so_far >= applicable_daily_norm - epsilon
-                    and hours_worked_so_far < sabbath_tier2_threshold - epsilon
+                    and hours_worked_so_far < premium_tier2_threshold - epsilon
                 )
-                is_overtime_2_sabbath = (
-                    hours_worked_so_far >= sabbath_tier2_threshold - epsilon
+                is_overtime_2_premium = (
+                    hours_worked_so_far >= premium_tier2_threshold - epsilon
                 )
 
-                if is_regular_time_sabbath:
-                    final_rate = self.SABBATH_RATE  # 1.50
-                    hours_key = "sabbath_regular_hours"
-                    pay_key = "sabbath_regular_pay"
-                elif is_overtime_1_sabbath:
+                if is_regular_time_premium:
+                    final_rate = (
+                        self.SABBATH_RATE
+                    )  # 1.50 (same for Sabbath and Holiday)
+                    hours_key = "premium_day_regular_hours"
+                    pay_key = "premium_day_regular_pay"
+                elif is_overtime_1_premium:
                     final_rate = self.SABBATH_OVERTIME_RATE_175  # 1.75
-                    hours_key = "sabbath_overtime_175_hours"
-                    pay_key = "sabbath_overtime_175_pay"
-                else:  # is_overtime_2_sabbath
+                    hours_key = "premium_day_overtime_175_hours"
+                    pay_key = "premium_day_overtime_175_pay"
+                else:  # is_overtime_2_premium
                     final_rate = self.SABBATH_OVERTIME_RATE_200  # 2.00
-                    hours_key = "sabbath_overtime_200_hours"
-                    pay_key = "sabbath_overtime_200_pay"
-            elif is_in_holiday:
-                # --- ИСПРАВЛЕНИЕ: Пересчитываем thresholds для праздников с учетом applicable_daily_norm ---
-                # Для праздников также используем правильную норму (7.0 для ночных смен, 8.6 для дневных)
-                holiday_tier2_threshold = (
-                    applicable_daily_norm + self.OVERTIME_TIER1_HOURS
-                )
-                is_regular_time_holiday = (
-                    hours_worked_so_far < applicable_daily_norm - epsilon
-                )
-                is_overtime_1_holiday = (
-                    hours_worked_so_far >= applicable_daily_norm - epsilon
-                    and hours_worked_so_far < holiday_tier2_threshold - epsilon
-                )
-                is_overtime_2_holiday = (
-                    hours_worked_so_far >= holiday_tier2_threshold - epsilon
-                )
-
-                if is_regular_time_holiday:
-                    final_rate = self.HOLIDAY_RATE  # 1.50
-                    hours_key = "holiday_hours"
-                    pay_key = "holiday_pay"
-                elif is_overtime_1_holiday:
-                    final_rate = self.SABBATH_OVERTIME_RATE_175  # 1.75
-                    hours_key = "sabbath_overtime_175_hours"
-                    pay_key = "sabbath_overtime_175_pay"
-                else:  # is_overtime_2_holiday
-                    final_rate = self.SABBATH_OVERTIME_RATE_200  # 2.00
-                    hours_key = "sabbath_overtime_200_hours"
-                    pay_key = "sabbath_overtime_200_pay"
+                    hours_key = "premium_day_overtime_200_hours"
+                    pay_key = "premium_day_overtime_200_pay"
             else:
                 if is_regular_time:
                     final_rate = self.RATE_REGULAR  # 1.00
@@ -1010,6 +1094,31 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
                 result[hours_key] += segment_duration_hours
             if pay_key in result:
                 result[pay_key] += segment_pay
+
+            # Also track separate Sabbath vs Holiday totals for accurate flags & API breakdown
+            # Priority matches Israeli law: Sabbath > Holiday
+            if is_in_sabbath:
+                if hours_key == "premium_day_regular_hours":
+                    result["sabbath_regular_hours"] += segment_duration_hours
+                    result["sabbath_regular_pay"] += segment_pay
+                elif hours_key == "premium_day_overtime_175_hours":
+                    result["sabbath_overtime_175_hours"] += segment_duration_hours
+                    result["sabbath_overtime_175_pay"] += segment_pay
+                elif hours_key == "premium_day_overtime_200_hours":
+                    result["sabbath_overtime_200_hours"] += segment_duration_hours
+                    result["sabbath_overtime_200_pay"] += segment_pay
+            elif is_in_holiday:
+                if hours_key == "premium_day_regular_hours":
+                    result["holiday_hours"] += segment_duration_hours
+                    result["holiday_pay"] += segment_pay
+                    result["holiday_regular_hours"] += segment_duration_hours
+                    result["holiday_regular_pay"] += segment_pay
+                elif hours_key == "premium_day_overtime_175_hours":
+                    result["holiday_overtime_175_hours"] += segment_duration_hours
+                    result["holiday_overtime_175_pay"] += segment_pay
+                elif hours_key == "premium_day_overtime_200_hours":
+                    result["holiday_overtime_200_hours"] += segment_duration_hours
+                    result["holiday_overtime_200_pay"] += segment_pay
 
             # Add to detailed breakdown for debugging
             calculation_breakdown.append(
@@ -1043,16 +1152,15 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
             and not self._fast_mode
             and result["regular_hours"] > Decimal("0")
         ):
-            # Check if this shift has any Sabbath or holiday hours
-            has_sabbath = (
-                result["sabbath_regular_hours"] > Decimal("0")
-                or result["sabbath_overtime_175_hours"] > Decimal("0")
-                or result["sabbath_overtime_200_hours"] > Decimal("0")
+            # Check if this shift has any premium day hours (Sabbath or Holiday)
+            has_premium_day = (
+                result["premium_day_regular_hours"] > Decimal("0")
+                or result["premium_day_overtime_175_hours"] > Decimal("0")
+                or result["premium_day_overtime_200_hours"] > Decimal("0")
             )
-            has_holiday = result["holiday_hours"] > Decimal("0")
 
-            # If shift is ONLY on weekdays (no Sabbath/holiday hours), apply normalization
-            if not has_sabbath and not has_holiday:
+            # If shift is ONLY on weekdays (no premium days), apply normalization
+            if not has_premium_day:
                 # Apply normalization to regular hours only
                 normative_regular = apply_normative(
                     result["regular_hours"],
@@ -1250,17 +1358,14 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
                 log.check_in, log.check_out, effective_hourly_rate, holidays
             )
 
-            # Calculate shift hours for proportional base
+            # Calculate shift hours for proportional base - use unified premium_day fields
             shift_hours = (
                 Decimal(str(shift_result.get("regular_hours", 0)))
                 + Decimal(str(shift_result.get("overtime_125_hours", 0)))
                 + Decimal(str(shift_result.get("overtime_150_hours", 0)))
-                + Decimal(str(shift_result.get("sabbath_regular_hours", 0)))
-                + Decimal(str(shift_result.get("sabbath_overtime_175_hours", 0)))
-                + Decimal(str(shift_result.get("sabbath_overtime_200_hours", 0)))
-                + Decimal(str(shift_result.get("holiday_regular_hours", 0)))
-                + Decimal(str(shift_result.get("holiday_overtime_175_hours", 0)))
-                + Decimal(str(shift_result.get("holiday_overtime_200_hours", 0)))
+                + Decimal(str(shift_result.get("premium_day_regular_hours", 0)))
+                + Decimal(str(shift_result.get("premium_day_overtime_175_hours", 0)))
+                + Decimal(str(shift_result.get("premium_day_overtime_200_hours", 0)))
             )
 
             # Calculate shift proportional base
@@ -1268,31 +1373,32 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
                 shift_hours / monthly_hours_norm
             ) * full_monthly_salary
 
-            # Calculate shift bonus (premium amounts only)
+            # Calculate shift bonus (premium amounts only) - use unified premium_day fields
             shift_bonus = (
                 Decimal(str(shift_result.get("overtime_125_amount", 0)))
                 + Decimal(str(shift_result.get("overtime_150_amount", 0)))
-                + Decimal(str(shift_result.get("sabbath_regular_amount", 0)))
-                + Decimal(str(shift_result.get("sabbath_overtime_175_amount", 0)))
-                + Decimal(str(shift_result.get("sabbath_overtime_200_amount", 0)))
-                + Decimal(str(shift_result.get("holiday_regular_amount", 0)))
-                + Decimal(str(shift_result.get("holiday_overtime_175_amount", 0)))
-                + Decimal(str(shift_result.get("holiday_overtime_200_amount", 0)))
+                + Decimal(str(shift_result.get("premium_day_regular_amount", 0)))
+                + Decimal(str(shift_result.get("premium_day_overtime_175_amount", 0)))
+                + Decimal(str(shift_result.get("premium_day_overtime_200_amount", 0)))
             )
 
             # Total shift pay
             shift_total_pay = shift_proportional_base + shift_bonus
 
-            # Determine if shift is on sabbath or holiday
+            # Determine if shift is on sabbath or holiday using exact critical-points attribution
             work_date = log.check_in.date()
-            is_holiday = work_date in holidays
-            # Check if shift has any sabbath hours (Shabbat starts Friday evening)
-            sabbath_hours_total = (
+            shift_sabbath_hours = (
                 Decimal(str(shift_result.get("sabbath_regular_hours", 0)))
                 + Decimal(str(shift_result.get("sabbath_overtime_175_hours", 0)))
                 + Decimal(str(shift_result.get("sabbath_overtime_200_hours", 0)))
             )
-            is_sabbath = sabbath_hours_total > 0
+            shift_holiday_hours = (
+                Decimal(str(shift_result.get("holiday_regular_hours", 0)))
+                + Decimal(str(shift_result.get("holiday_overtime_175_hours", 0)))
+                + Decimal(str(shift_result.get("holiday_overtime_200_hours", 0)))
+            )
+            is_sabbath = shift_sabbath_hours > 0
+            is_holiday = shift_holiday_hours > 0
 
             # Store daily result for this shift
             daily_results.append(
@@ -1306,19 +1412,15 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
                     overtime_150_hours=Decimal(
                         str(shift_result.get("overtime_150_hours", 0))
                     ),
-                    holiday_hours=Decimal(
-                        str(shift_result.get("holiday_regular_hours", 0))
-                    )
-                    + Decimal(str(shift_result.get("holiday_overtime_175_hours", 0)))
-                    + Decimal(str(shift_result.get("holiday_overtime_200_hours", 0))),
-                    sabbath_regular_hours=Decimal(
-                        str(shift_result.get("sabbath_regular_hours", 0))
+                    # Premium day hours (Sabbath OR Holiday)
+                    premium_day_regular_hours=Decimal(
+                        str(shift_result.get("premium_day_regular_hours", 0))
                     ),
-                    sabbath_overtime_175_hours=Decimal(
-                        str(shift_result.get("sabbath_overtime_175_hours", 0))
+                    premium_day_overtime_175_hours=Decimal(
+                        str(shift_result.get("premium_day_overtime_175_hours", 0))
                     ),
-                    sabbath_overtime_200_hours=Decimal(
-                        str(shift_result.get("sabbath_overtime_200_hours", 0))
+                    premium_day_overtime_200_hours=Decimal(
+                        str(shift_result.get("premium_day_overtime_200_hours", 0))
                     ),
                     night_shift_hours=Decimal(
                         str(shift_result.get("night_shift_hours", 0))
@@ -1335,26 +1437,26 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
                     )
                     * effective_hourly_rate
                     + Decimal(str(shift_result.get("overtime_150_amount", 0))),
-                    holiday_pay=Decimal(
-                        str(shift_result.get("holiday_regular_hours", 0))
+                    # Premium day payments (Sabbath OR Holiday)
+                    premium_day_regular_pay=Decimal(
+                        str(shift_result.get("premium_day_regular_hours", 0))
                     )
                     * effective_hourly_rate
-                    + Decimal(str(shift_result.get("holiday_regular_amount", 0))),
-                    sabbath_regular_pay=Decimal(
-                        str(shift_result.get("sabbath_regular_hours", 0))
+                    + Decimal(str(shift_result.get("premium_day_regular_amount", 0))),
+                    premium_day_overtime_175_pay=Decimal(
+                        str(shift_result.get("premium_day_overtime_175_hours", 0))
                     )
                     * effective_hourly_rate
-                    + Decimal(str(shift_result.get("sabbath_regular_amount", 0))),
-                    sabbath_overtime_175_pay=Decimal(
-                        str(shift_result.get("sabbath_overtime_175_hours", 0))
+                    + Decimal(
+                        str(shift_result.get("premium_day_overtime_175_amount", 0))
+                    ),
+                    premium_day_overtime_200_pay=Decimal(
+                        str(shift_result.get("premium_day_overtime_200_hours", 0))
                     )
                     * effective_hourly_rate
-                    + Decimal(str(shift_result.get("sabbath_overtime_175_amount", 0))),
-                    sabbath_overtime_200_pay=Decimal(
-                        str(shift_result.get("sabbath_overtime_200_hours", 0))
-                    )
-                    * effective_hourly_rate
-                    + Decimal(str(shift_result.get("sabbath_overtime_200_amount", 0))),
+                    + Decimal(
+                        str(shift_result.get("premium_day_overtime_200_amount", 0))
+                    ),
                     night_shift_pay=Decimal(
                         "0"
                     ),  # Night shift for monthly has no separate pay
@@ -1378,17 +1480,14 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
                     # Add missing keys (like *_amount fields)
                     total_result[key] = Decimal(str(value))
 
-        # Calculate proportional base salary
+        # Calculate proportional base salary - use unified premium_day fields
         total_hours_worked = (
             total_result.get("regular_hours", Decimal("0"))
             + total_result.get("overtime_125_hours", Decimal("0"))
             + total_result.get("overtime_150_hours", Decimal("0"))
-            + total_result.get("sabbath_regular_hours", Decimal("0"))
-            + total_result.get("sabbath_overtime_175_hours", Decimal("0"))
-            + total_result.get("sabbath_overtime_200_hours", Decimal("0"))
-            + total_result.get("holiday_regular_hours", Decimal("0"))
-            + total_result.get("holiday_overtime_175_hours", Decimal("0"))
-            + total_result.get("holiday_overtime_200_hours", Decimal("0"))
+            + total_result.get("premium_day_regular_hours", Decimal("0"))
+            + total_result.get("premium_day_overtime_175_hours", Decimal("0"))
+            + total_result.get("premium_day_overtime_200_hours", Decimal("0"))
         )
 
         # Base proportional salary (no bonuses)
@@ -1396,16 +1495,13 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
             total_hours_worked / monthly_hours_norm
         ) * full_monthly_salary
 
-        # Calculate total bonuses (premium amounts only)
+        # Calculate total bonuses (premium amounts only) - use unified premium_day fields
         bonus_pay = (
             total_result.get("overtime_125_amount", Decimal("0"))
             + total_result.get("overtime_150_amount", Decimal("0"))
-            + total_result.get("sabbath_regular_amount", Decimal("0"))
-            + total_result.get("sabbath_overtime_175_amount", Decimal("0"))
-            + total_result.get("sabbath_overtime_200_amount", Decimal("0"))
-            + total_result.get("holiday_regular_amount", Decimal("0"))
-            + total_result.get("holiday_overtime_175_amount", Decimal("0"))
-            + total_result.get("holiday_overtime_200_amount", Decimal("0"))
+            + total_result.get("premium_day_regular_amount", Decimal("0"))
+            + total_result.get("premium_day_overtime_175_amount", Decimal("0"))
+            + total_result.get("premium_day_overtime_200_amount", Decimal("0"))
         )
 
         # Total salary = proportional base + bonuses
@@ -1447,14 +1543,42 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
                 total_result.get("overtime_150_hours", 0) * effective_hourly_rate
                 + total_result.get("overtime_150_amount", 0)
             ),
-            # Sabbath regular (base + premium)
+            # Premium day fields (Sabbath OR Holiday - unified)
+            premium_day_regular_hours=float(
+                total_result.get("premium_day_regular_hours", 0)
+            ),
+            premium_day_regular_pay=float(
+                total_result.get("premium_day_regular_hours", 0) * effective_hourly_rate
+                + total_result.get("premium_day_regular_amount", 0)
+            ),
+            premium_day_overtime_175_hours=float(
+                total_result.get("premium_day_overtime_175_hours", 0)
+            ),
+            premium_day_overtime_175_pay=float(
+                total_result.get("premium_day_overtime_175_hours", 0)
+                * effective_hourly_rate
+                + total_result.get("premium_day_overtime_175_amount", 0)
+            ),
+            premium_day_overtime_200_hours=float(
+                total_result.get("premium_day_overtime_200_hours", 0)
+            ),
+            premium_day_overtime_200_pay=float(
+                total_result.get("premium_day_overtime_200_hours", 0)
+                * effective_hourly_rate
+                + total_result.get("premium_day_overtime_200_amount", 0)
+            ),
+            # Accurate Sabbath & Holiday breakdown (separate attribution for backward compatibility)
             sabbath_hours=float(total_result.get("sabbath_regular_hours", 0)),
             sabbath_rate=float(effective_hourly_rate * self.SABBATH_RATE),
             sabbath_pay=float(
                 total_result.get("sabbath_regular_hours", 0) * effective_hourly_rate
                 + total_result.get("sabbath_regular_amount", 0)
             ),
-            # Sabbath overtime (base + premium)
+            sabbath_regular_hours=float(total_result.get("sabbath_regular_hours", 0)),
+            sabbath_regular_pay=float(
+                total_result.get("sabbath_regular_hours", 0) * effective_hourly_rate
+                + total_result.get("sabbath_regular_amount", 0)
+            ),
             sabbath_overtime_175_hours=float(
                 total_result.get("sabbath_overtime_175_hours", 0)
             ),
@@ -1477,9 +1601,26 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
                 * effective_hourly_rate
                 + total_result.get("sabbath_overtime_200_amount", 0)
             ),
+            holiday_hours=float(total_result.get("holiday_regular_hours", 0)),
+            holiday_rate=float(effective_hourly_rate * self.HOLIDAY_RATE),
+            holiday_pay=float(
+                total_result.get("holiday_regular_hours", 0) * effective_hourly_rate
+                + total_result.get("holiday_regular_amount", 0)
+            ),
             # Totals
             total_salary=float(total_salary),
             total_hours=float(total_hours_worked),
+        )
+
+        total_sabbath_hours = (
+            total_result.get("sabbath_regular_hours", Decimal("0"))
+            + total_result.get("sabbath_overtime_175_hours", Decimal("0"))
+            + total_result.get("sabbath_overtime_200_hours", Decimal("0"))
+        )
+        total_holiday_hours = (
+            total_result.get("holiday_regular_hours", Decimal("0"))
+            + total_result.get("holiday_overtime_175_hours", Decimal("0"))
+            + total_result.get("holiday_overtime_200_hours", Decimal("0"))
         )
 
         return PayrollResult(
@@ -1488,12 +1629,8 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
             regular_hours=total_result.get("regular_hours", Decimal("0")),
             overtime_hours=total_result.get("overtime_125_hours", Decimal("0"))
             + total_result.get("overtime_150_hours", Decimal("0")),
-            shabbat_hours=total_result.get("sabbath_regular_hours", Decimal("0"))
-            + total_result.get("sabbath_overtime_175_hours", Decimal("0"))
-            + total_result.get("sabbath_overtime_200_hours", Decimal("0")),
-            holiday_hours=total_result.get("holiday_regular_hours", Decimal("0"))
-            + total_result.get("holiday_overtime_175_hours", Decimal("0"))
-            + total_result.get("holiday_overtime_200_hours", Decimal("0")),
+            shabbat_hours=total_sabbath_hours,
+            holiday_hours=total_holiday_hours,
             night_hours=total_result.get(
                 "night_hours", Decimal("0")
             ),  # Total night hours (22:00-06:00)
@@ -1549,7 +1686,7 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
         # Initialize breakdown for premiums only
         breakdown = create_empty_breakdown()
 
-        # Extract hours from full result
+        # Extract hours from full result - use unified premium_day fields
         breakdown["regular_hours"] = full_result.get("regular_hours", Decimal("0"))
         breakdown["overtime_125_hours"] = full_result.get(
             "overtime_125_hours", Decimal("0")
@@ -1557,6 +1694,17 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
         breakdown["overtime_150_hours"] = full_result.get(
             "overtime_150_hours", Decimal("0")
         )
+        # Premium day fields (Sabbath OR Holiday - unified)
+        breakdown["premium_day_regular_hours"] = full_result.get(
+            "premium_day_regular_hours", Decimal("0")
+        )
+        breakdown["premium_day_overtime_175_hours"] = full_result.get(
+            "premium_day_overtime_175_hours", Decimal("0")
+        )
+        breakdown["premium_day_overtime_200_hours"] = full_result.get(
+            "premium_day_overtime_200_hours", Decimal("0")
+        )
+        # Separate Sabbath & Holiday hours (for exact flags & backward-compatible totals)
         breakdown["sabbath_regular_hours"] = full_result.get(
             "sabbath_regular_hours", Decimal("0")
         )
@@ -1566,6 +1714,7 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
         breakdown["sabbath_overtime_200_hours"] = full_result.get(
             "sabbath_overtime_200_hours", Decimal("0")
         )
+        breakdown["holiday_hours"] = full_result.get("holiday_hours", Decimal("0"))
         breakdown["holiday_regular_hours"] = full_result.get(
             "holiday_regular_hours", Decimal("0")
         )
@@ -1575,6 +1724,11 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
         breakdown["holiday_overtime_200_hours"] = full_result.get(
             "holiday_overtime_200_hours", Decimal("0")
         )
+        # Preserve night hours for diagnostics & DailyPayrollCalculation
+        breakdown["night_shift_hours"] = full_result.get(
+            "night_shift_hours", Decimal("0")
+        )
+        breakdown["night_hours"] = full_result.get("night_hours", Decimal("0"))
 
         # Calculate ONLY the premium amounts (not base salary)
         # Regular hours - no premium
@@ -1592,7 +1746,23 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
             * self.OVERTIME_BONUS_150
         )
 
-        # Sabbath premiums
+        # Premium day premiums (Sabbath OR Holiday)
+        breakdown["premium_day_regular_amount"] = (
+            breakdown["premium_day_regular_hours"]
+            * effective_hourly_rate
+            * self.SPECIAL_DAY_BONUS
+        )
+        breakdown["premium_day_overtime_175_amount"] = (
+            breakdown["premium_day_overtime_175_hours"]
+            * effective_hourly_rate
+            * self.SABBATH_OVERTIME_BONUS_175
+        )
+        breakdown["premium_day_overtime_200_amount"] = (
+            breakdown["premium_day_overtime_200_hours"]
+            * effective_hourly_rate
+            * self.SABBATH_OVERTIME_BONUS_200
+        )
+        # Separate Sabbath & Holiday premium amounts for breakdown reporting
         breakdown["sabbath_regular_amount"] = (
             breakdown["sabbath_regular_hours"]
             * effective_hourly_rate
@@ -1608,8 +1778,6 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
             * effective_hourly_rate
             * self.SABBATH_OVERTIME_BONUS_200
         )
-
-        # Holiday premiums
         breakdown["holiday_regular_amount"] = (
             breakdown["holiday_regular_hours"]
             * effective_hourly_rate
@@ -1667,237 +1835,6 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
         except Exception as e:
             logger.warning(f"Night shift detection failed: {e}")
             return False
-
-    def _get_bands(self, is_sabbath: bool, is_night: bool, is_holiday: bool = False):
-        """
-        Get hour bands and multipliers based on segment type.
-
-        Args:
-            is_sabbath: Whether this is a Sabbath segment
-            is_night: Whether this is a night shift segment
-            is_holiday: Whether this is a holiday segment
-
-        Returns:
-            tuple: (base_norm, bands)
-            bands format: [(hours_limit, multiplier, hours_key, pay_key), ...]
-        """
-        if is_sabbath and is_night:
-            # Шаббат + ночь: до 7ч → 150%, 7-9 → 175%, >9 → 200%
-            base_norm = self.NIGHT_NORM
-            bands = [
-                (
-                    base_norm,
-                    self.SABBATH_RATE,
-                    "sabbath_regular_hours",
-                    "sabbath_regular_pay",
-                ),
-                (
-                    self.OVERTIME_TIER1_HOURS,
-                    self.SABBATH_OVERTIME_RATE_175,
-                    "sabbath_overtime_175_hours",
-                    "sabbath_overtime_175_pay",
-                ),
-                (
-                    Decimal("999"),
-                    self.SABBATH_OVERTIME_RATE_200,
-                    "sabbath_overtime_200_hours",
-                    "sabbath_overtime_200_pay",
-                ),
-            ]
-        elif is_sabbath:
-            # Шаббат день: до 8.6ч → 150%, +2ч → 175%, >10.6ч → 200%
-            base_norm = self.DAY_NORM
-            bands = [
-                (
-                    base_norm,
-                    self.SABBATH_RATE,
-                    "sabbath_regular_hours",
-                    "sabbath_regular_pay",
-                ),
-                (
-                    self.OVERTIME_TIER1_HOURS,
-                    self.SABBATH_OVERTIME_RATE_175,
-                    "sabbath_overtime_175_hours",
-                    "sabbath_overtime_175_pay",
-                ),
-                (
-                    Decimal("999"),
-                    self.SABBATH_OVERTIME_RATE_200,
-                    "sabbath_overtime_200_hours",
-                    "sabbath_overtime_200_pay",
-                ),
-            ]
-        elif is_holiday:
-            # Holiday work: same as Sabbath day rates (150% base, with overtime tiers)
-            base_norm = self.DAY_NORM
-            bands = [
-                (base_norm, self.HOLIDAY_RATE, "holiday_hours", "holiday_pay"),
-                (
-                    self.OVERTIME_TIER1_HOURS,
-                    self.SABBATH_OVERTIME_RATE_175,
-                    "overtime_125_hours",
-                    "overtime_125_pay",
-                ),
-                (
-                    Decimal("999"),
-                    self.SABBATH_OVERTIME_RATE_200,
-                    "overtime_150_hours",
-                    "overtime_150_pay",
-                ),
-            ]
-        elif is_night:
-            # Будни ночь: до 7ч → 100%, 7-9 → 125%, >9 → 150%
-            base_norm = self.NIGHT_NORM
-            bands = [
-                (base_norm, self.RATE_REGULAR, "regular_hours", "regular_pay"),
-                (
-                    self.OVERTIME_TIER1_HOURS,
-                    self.OVERTIME_RATE_125,
-                    "overtime_125_hours",
-                    "overtime_125_pay",
-                ),
-                (
-                    Decimal("999"),
-                    self.OVERTIME_RATE_150,
-                    "overtime_150_hours",
-                    "overtime_150_pay",
-                ),
-            ]
-        else:
-            # Будни день: до 8.6ч → 100%, +2ч → 125%, >10.6ч → 150%
-            base_norm = self.DAY_NORM
-            bands = [
-                (base_norm, self.RATE_REGULAR, "regular_hours", "regular_pay"),
-                (
-                    self.OVERTIME_TIER1_HOURS,
-                    self.OVERTIME_RATE_125,
-                    "overtime_125_hours",
-                    "overtime_125_pay",
-                ),
-                (
-                    Decimal("999"),
-                    self.OVERTIME_RATE_150,
-                    "overtime_150_hours",
-                    "overtime_150_pay",
-                ),
-            ]
-
-        return base_norm, bands
-
-    def _apply_bands(
-        self,
-        segment_hours: Decimal,
-        hourly_rate: Decimal,
-        is_sabbath: bool,
-        is_night: bool,
-        is_holiday: bool = False,
-        is_monthly_employee: bool = False,
-    ):
-        """
-        Apply hour bands to a segment and calculate hours and pay breakdown.
-
-        Args:
-            segment_hours: Total hours in segment
-            hourly_rate: Base hourly rate
-            is_sabbath: Whether segment is on Sabbath
-            is_night: Whether segment is night shift
-            is_holiday: Whether segment is on holiday
-            is_monthly_employee: Whether employee is monthly (affects normalization)
-
-        Returns:
-            dict: Hours and pay breakdown by category
-        """
-        base_norm, bands = self._get_bands(is_sabbath, is_night, is_holiday)
-
-        # Initialize result with all possible keys
-        result = {
-            # Hours
-            "regular_hours": Decimal("0"),
-            "overtime_125_hours": Decimal("0"),
-            "overtime_150_hours": Decimal("0"),
-            "sabbath_regular_hours": Decimal("0"),
-            "sabbath_overtime_175_hours": Decimal("0"),
-            "sabbath_overtime_200_hours": Decimal("0"),
-            "holiday_hours": Decimal("0"),  # Holiday work hours
-            "night_shift_hours": Decimal("0"),  # Diagnostic field
-            # Pay
-            "regular_pay": Decimal("0"),
-            "overtime_125_pay": Decimal("0"),
-            "overtime_150_pay": Decimal("0"),
-            "sabbath_regular_pay": Decimal("0"),
-            "sabbath_overtime_175_pay": Decimal("0"),
-            "sabbath_overtime_200_pay": Decimal("0"),
-            "holiday_pay": Decimal("0"),  # Holiday work pay
-            "night_shift_pay": Decimal("0"),  # Not used in new logic
-        }
-
-        # Track night hours for diagnostics
-        if is_night:
-            result["night_shift_hours"] = segment_hours
-
-        # Apply bands sequentially
-        remaining_hours = segment_hours
-
-        for i, (hours_limit, multiplier, hours_key, pay_key) in enumerate(bands):
-            if remaining_hours <= Decimal("0"):
-                break
-
-            # Calculate hours in this band
-            band_hours = min(remaining_hours, hours_limit)
-
-            # For first band (base hours): apply normative hours conversion
-            # CRITICAL RULES:
-            # 1. Only for MONTHLY employees (not hourly)
-            # 2. Only for WEEKDAY regular hours (not Sabbath, not holidays)
-            # 3. Only when fast_mode=False
-            if i == 0 and hours_key == "regular_hours" and band_hours > 0:
-                # Determine if this is a weekday (not Sabbath, not holiday)
-                is_weekday = not is_sabbath and not is_holiday
-
-                # Apply normative conversion ONLY for monthly employees on weekdays
-                normative_hours = apply_normative(
-                    band_hours,
-                    is_monthly=is_monthly_employee,
-                    is_weekday=is_weekday,
-                    fast_mode=self._fast_mode,
-                )
-                result[hours_key] += normative_hours
-                result[pay_key] += (
-                    band_hours * hourly_rate * multiplier
-                )  # Pay based on actual
-            else:
-                # All other bands (overtime, Sabbath, holidays) use actual hours - NO normalization
-                result[hours_key] += band_hours
-                result[pay_key] += band_hours * hourly_rate * multiplier
-
-            # Reduce remaining hours based on actual hours worked
-            remaining_hours -= band_hours
-
-        # DEBUG: Log segment breakdown to trace hour distribution
-        if __debug__:  # Only in debug mode
-            segment_total = (
-                result["regular_hours"]
-                + result["overtime_125_hours"]
-                + result["overtime_150_hours"]
-                + result["sabbath_regular_hours"]
-                + result["sabbath_overtime_175_hours"]
-                + result["sabbath_overtime_200_hours"]
-                + result["holiday_hours"]
-            )
-            logger.debug(
-                "seg hours: actual=%s -> reg=%s ot125=%s ot150=%s sab_reg=%s sab_175=%s sab_200=%s hol=%s | sum=%s",
-                segment_hours,
-                result["regular_hours"],
-                result["overtime_125_hours"],
-                result["overtime_150_hours"],
-                result["sabbath_regular_hours"],
-                result["sabbath_overtime_175_hours"],
-                result["sabbath_overtime_200_hours"],
-                result["holiday_hours"],
-                segment_total,
-            )
-
-        return result
 
     def _validate_legal_compliance(self, work_logs: List[WorkLog]) -> None:
         """

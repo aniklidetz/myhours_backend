@@ -5,7 +5,6 @@ This module handles status checking and utility endpoints:
 - Test endpoint for system verification
 - Biometric statistics for administrators
 - User biometric registration status checking
-- Face verification endpoint for testing
 """
 
 from datetime import timedelta
@@ -16,7 +15,6 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from django.conf import settings
 from django.utils import timezone
 
 # Import parent module for test compatibility
@@ -193,66 +191,5 @@ def get_biometric_status(request):
         )
         return Response(
             {"error": "Failed to retrieve biometric status"},
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        )
-
-
-@api_view(["POST"])
-@permission_classes([IsAuthenticated])
-def verify_face(request):
-    """Simple face verification endpoint for tests"""
-    try:
-        image_data = request.data.get("image_data")
-        if not image_data:
-            return Response(
-                {"error": "Image data required"}, status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # Mock verification for tests
-        if getattr(settings, "BIOMETRY_TEST_MODE", False):
-            # Get employee linked to user
-            try:
-                employee = Employee.objects.get(user=request.user)
-                return Response(
-                    {"success": True, "employee_id": employee.id, "confidence": 0.95}
-                )
-            except Employee.DoesNotExist:
-                return Response(
-                    {"error": "No employee profile"}, status=status.HTTP_400_BAD_REQUEST
-                )
-
-        # Real verification
-        try:
-            employee = Employee.objects.get(user=request.user)
-        except Employee.DoesNotExist:
-            return Response(
-                {"error": "No employee profile"}, status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # Check if employee is active
-        if not employee.is_active:
-            return Response(
-                {"success": False, "error": "Employee account is inactive"},
-                status=status.HTTP_401_UNAUTHORIZED,
-            )
-
-        # Check if face processor is available
-        if biometrics_views.face_processor is None:
-            return Response(
-                {"error": "Face recognition service unavailable"},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
-
-        # For now, simulate verification failure in real mode
-        # TODO: Implement actual face verification logic
-        return Response(
-            {"success": False, "error": "Face verification failed"},
-            status=status.HTTP_401_UNAUTHORIZED,
-        )
-
-    except Exception:
-        biometrics_views.logger.exception(f"Error in face verification")
-        return Response(
-            {"error": "Verification failed"},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )

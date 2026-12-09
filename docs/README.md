@@ -13,17 +13,23 @@ This directory contains comprehensive documentation for the MyHours backend syst
 - **[simple_notification_guide.md](./features/simple_notification_guide.md)** - Push notification system
 - **[LOG_OPTIMIZATION_GUIDE.md](./features/LOG_OPTIMIZATION_GUIDE.md)** - Log rotation and optimization system
 
+### 🤖 AI Assistant
+- **[ai_assistant/README.md](./ai_assistant/README.md)** - AI salary explainer architecture, scenarios, and premium day unification (`0021`)
+- **[ai_assistant/DATABASE_SCHEMA.md](./ai_assistant/DATABASE_SCHEMA.md)** - Core database models (`Employee`, `Salary`, `WorkLog`, `DailyPayrollCalculation`, `Holiday`)
+- **[ai_assistant/API_CONTRACT.md](./ai_assistant/API_CONTRACT.md)** - Data contract for `get_real_salary_data()` and raw work log payloads
+- **[ai_assistant/ISRAELI_LABOR_LAW.md](./ai_assistant/ISRAELI_LABOR_LAW.md)** - Israeli labor law calculation rules and examples
+
 ### 📊 Status & Reports  
-- **[FINAL_STATUS.md](./status/FINAL_STATUS.md)** - Current system status and capabilities
-- **[WEEKLY_HOUR_FIX_REPORT.md](./status/WEEKLY_HOUR_FIX_REPORT.md)** - Weekly hours calculation improvements
+- **[FINAL_STATUS.md](./status/FINAL_STATUS.md)** - System status and capabilities
 - **[deployment_warnings.md](./status/deployment_warnings.md)** - Production deployment considerations
 
 ### 🚀 Deployment
 - **[PRODUCTION_DEPLOY.md](./deployment/PRODUCTION_DEPLOY.md)** - Production deployment guide
 - **[TESTING.md](./TESTING.md)** - Testing procedures and guidelines
 
-### 📚 Archive
-- **[archive/](./archive/)** - Detailed technical documentation and historical reports
+### 📚 Archive & Legacy
+- **[archive/LEGACY.md](./archive/LEGACY.md)** - Registry of legacy code, deprecated fields, and archived payroll/worktime reports
+- **[archive/](./archive/)** - Historical technical documentation and completed refactor plans
 
 ## 🎯 Quick Start
 
@@ -44,26 +50,27 @@ This directory contains comprehensive documentation for the MyHours backend syst
 ## 📋 System Overview
 
 ### Core Features Implemented
-- ✅ **Biometric System** - Face recognition check-in/check-out
-- ✅ **Payroll Calculations** - Israeli labor law compliant salary processing  
+- ✅ **Biometric System** - Face recognition check-in/check-out (encrypted MongoDB embeddings)
+- ✅ **Payroll Calculations** - Israeli labor law compliant strategy engine with unified `premium_day_*` fields (migration `0021`)
 - ✅ **Compensatory Days** - Holiday and Sabbath work compensation
-- ✅ **Employee Management** - User roles, permissions, invitations
-- ✅ **Work Time Tracking** - Check-in/check-out with location and break tracking
+- ✅ **Employee Management** - User roles, permissions, invitations, device tokens
+- ✅ **Work Time Tracking** - Check-in/check-out with geolocation, break tracking, soft delete, and partial indexes
 - ✅ **Notification System** - Smart work hour notifications
+- ✅ **AI Assistant** - Salary explanation API and real-data aggregation (`ai_assistant`)
 
 ### Technologies
-- **Backend**: Django 5.1.6 + Django REST Framework
-- **Databases**: PostgreSQL (primary), MongoDB (biometrics), Redis (cache)
-- **Authentication**: Token-based with device management
-- **Testing**: pytest with comprehensive test coverage
-- **Deployment**: Docker containerization ready
+- **Backend**: Django 5.1.12 + Django REST Framework 3.15.2
+- **Databases**: PostgreSQL 15 (primary), MongoDB 7 (biometrics), Redis 7 (cache & Celery)
+- **Authentication**: Hybrid Token + Device Token + Biometric 2FA
+- **Testing**: pytest with 1,800+ tests
+- **Deployment**: Docker Compose containerization ready
 
 ## 🔧 Maintenance
 
 This documentation is organized to minimize duplication and maintain clarity:
-- **Active documentation** is in the main docs directory
-- **Detailed technical specs** are archived in `archive/`
+- **Active documentation** is in `docs/` and `docs/ai_assistant/`
+- **Legacy registry & completed reports** are archived in `docs/archive/` (see [LEGACY.md](./archive/LEGACY.md))
 - **Feature-specific docs** are in `features/`
 - **Status reports** are in `status/`
 
-Last updated: August 2025
+Last updated: December 2026

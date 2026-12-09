@@ -25,7 +25,6 @@ Covers ALL 8 commands:
 import io
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from unittest import skip
 from unittest.mock import MagicMock, Mock, patch
 
 import pytz
@@ -826,9 +825,6 @@ class NegativeScenariosTest(ComprehensivePayrollCommandsE2ETest):
 class PerformanceStressTest(ComprehensivePayrollCommandsE2ETest):
     """Performance and stress testing"""
 
-    @skip(
-        "Hangs during execution - generate_missing_payroll command has timeout issues"
-    )
     @patch("requests.get")
     def test_large_dataset_performance(self, mock_requests):
         """Test commands with smaller dataset (reduced to prevent hanging)"""
@@ -915,11 +911,8 @@ class PerformanceStressTest(ComprehensivePayrollCommandsE2ETest):
         # Should complete within reasonable time (allowing for test environment)
         self.assertLess(execution_time, 60, "Command should complete within 1 minute")
 
-        # Verify basic functionality worked (reduced expectations due to mocking)
-        daily_calcs = DailyPayrollCalculation.objects.filter(
-            work_date__year=2025, work_date__month=2
-        )
-        # With mocking, we just verify the command ran without hanging
+        # The command must actually run payroll calculation for the employees with work logs
+        self.assertGreaterEqual(mock_calculate.call_count, len(employees))
 
 
 class AllCommandsCoverageTest(ComprehensivePayrollCommandsE2ETest):

@@ -47,6 +47,14 @@ class PayrollBreakdown(TypedDict, total=False):
     sabbath_overtime_200_hours: float
     sabbath_overtime_200_pay: float
 
+    # Unified premium day breakdown (Sabbath OR Holiday)
+    premium_day_regular_hours: float
+    premium_day_regular_pay: float
+    premium_day_overtime_175_hours: float
+    premium_day_overtime_175_pay: float
+    premium_day_overtime_200_hours: float
+    premium_day_overtime_200_pay: float
+
     # Night shift differentials
     night_shift_hours: float
     night_shift_rate: float
@@ -88,20 +96,24 @@ class DailyPayrollBreakdown(TypedDict, total=False):
     regular_hours: Decimal
     overtime_125_hours: Decimal
     overtime_150_hours: Decimal
-    holiday_hours: Decimal
-    sabbath_regular_hours: Decimal
-    sabbath_overtime_175_hours: Decimal
-    sabbath_overtime_200_hours: Decimal
+    # Premium day hours (Sabbath OR Holiday - same payment logic)
+    premium_day_regular_hours: Decimal  # Regular hours on premium days at 150%
+    premium_day_overtime_175_hours: Decimal  # First 2 premium day OT hours at 175%
+    premium_day_overtime_200_hours: Decimal  # Additional premium day OT hours at 200%
     night_shift_hours: Decimal
 
     # Payment breakdown
     regular_pay: Decimal
     overtime_125_pay: Decimal
     overtime_150_pay: Decimal
-    holiday_pay: Decimal
-    sabbath_regular_pay: Decimal
-    sabbath_overtime_175_pay: Decimal
-    sabbath_overtime_200_pay: Decimal
+    # Premium day payments (Sabbath OR Holiday)
+    premium_day_regular_pay: Decimal  # Regular premium day pay at 150%
+    premium_day_overtime_175_pay: (
+        Decimal  # First 2 premium day OT hours payment at 175%
+    )
+    premium_day_overtime_200_pay: (
+        Decimal  # Additional premium day OT hours payment at 200%
+    )
     night_shift_pay: Decimal
 
     # Aggregated values for DailyPayrollCalculation
@@ -345,21 +357,32 @@ def create_empty_breakdown() -> dict:
         "overtime_150_hours": Decimal("0"),
         "overtime_150_rate": Decimal("0"),
         "overtime_150_pay": Decimal("0"),
-        # Holiday work
-        "holiday_hours": Decimal("0"),
-        "holiday_rate": Decimal("0"),
-        "holiday_pay": Decimal("0"),
-        # Sabbath work (legacy compatibility)
+        # Premium day work (Sabbath OR Holiday - unified)
+        "premium_day_regular_hours": Decimal("0"),
+        "premium_day_regular_pay": Decimal("0"),
+        "premium_day_overtime_175_hours": Decimal("0"),
+        "premium_day_overtime_175_pay": Decimal("0"),
+        "premium_day_overtime_200_hours": Decimal("0"),
+        "premium_day_overtime_200_pay": Decimal("0"),
+        # Separate Sabbath and Holiday tracking (for accurate flags, PayrollResult, and legacy compatibility)
         "sabbath_hours": Decimal("0"),
         "sabbath_rate": Decimal("0"),
         "sabbath_pay": Decimal("0"),
-        # Extended Sabbath breakdown
         "sabbath_regular_hours": Decimal("0"),
         "sabbath_regular_pay": Decimal("0"),
         "sabbath_overtime_175_hours": Decimal("0"),
         "sabbath_overtime_175_pay": Decimal("0"),
         "sabbath_overtime_200_hours": Decimal("0"),
         "sabbath_overtime_200_pay": Decimal("0"),
+        "holiday_hours": Decimal("0"),
+        "holiday_rate": Decimal("0"),
+        "holiday_pay": Decimal("0"),
+        "holiday_regular_hours": Decimal("0"),
+        "holiday_regular_pay": Decimal("0"),
+        "holiday_overtime_175_hours": Decimal("0"),
+        "holiday_overtime_175_pay": Decimal("0"),
+        "holiday_overtime_200_hours": Decimal("0"),
+        "holiday_overtime_200_pay": Decimal("0"),
         # Night shift differentials (diagnostic)
         "night_shift_hours": Decimal("0"),
         "night_shift_rate": Decimal("0"),

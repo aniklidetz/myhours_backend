@@ -92,20 +92,6 @@ MONGO_CONNECTION_STRING = os.getenv(
 MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "myhours_ci_test")
 ENABLE_BIOMETRIC_MOCK = os.getenv("ENABLE_BIOMETRIC_MOCK", "False").lower() == "true"
 
-# Lightweight Mongo mock only when ENABLE_BIOMETRIC_MOCK is True
-if ENABLE_BIOMETRIC_MOCK and ("test" in sys.argv or GITHUB_ACTIONS):
-
-    class _MockMongoService:
-        def get_all_active_embeddings(self):
-            return []
-
-        def get_employee_embeddings(self, employee_id):
-            return []
-
-    import biometrics.services.mongodb_service
-
-    biometrics.services.mongodb_service.mongodb_service = _MockMongoService()
-
 # Feature flags
 FEATURE_FLAGS = {
     "ENABLE_PROJECT_PAYROLL": True,

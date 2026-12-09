@@ -701,12 +701,20 @@ class PayrollService:
         daily_calculations = []
 
         for daily_shift in daily_results:
-            # Get holiday name if applicable
+            # Get holiday name if applicable (check work_date and next day for overnight shifts)
             holiday_name = ""
             if daily_shift.get("is_holiday", False):
-                holiday_record = Holiday.objects.filter(
-                    date=daily_shift["work_date"], is_holiday=True
-                ).first()
+                from datetime import timedelta
+
+                work_date_val = daily_shift["work_date"]
+                holiday_record = (
+                    Holiday.objects.filter(
+                        date__in=[work_date_val, work_date_val + timedelta(days=1)],
+                        is_holiday=True,
+                    )
+                    .order_by("date")
+                    .first()
+                )
                 if holiday_record:
                     holiday_name = holiday_record.name
 
@@ -723,14 +731,15 @@ class PayrollService:
                     overtime_hours_2=daily_shift.get(
                         "overtime_150_hours", Decimal("0")
                     ),
-                    sabbath_regular_hours=daily_shift.get(
-                        "sabbath_regular_hours", Decimal("0")
+                    # Premium day hours (Sabbath OR Holiday)
+                    premium_day_regular_hours=daily_shift.get(
+                        "premium_day_regular_hours", Decimal("0")
                     ),
-                    sabbath_overtime_hours_1=daily_shift.get(
-                        "sabbath_overtime_175_hours", Decimal("0")
+                    premium_day_overtime_hours_1=daily_shift.get(
+                        "premium_day_overtime_175_hours", Decimal("0")
                     ),
-                    sabbath_overtime_hours_2=daily_shift.get(
-                        "sabbath_overtime_200_hours", Decimal("0")
+                    premium_day_overtime_hours_2=daily_shift.get(
+                        "premium_day_overtime_200_hours", Decimal("0")
                     ),
                     night_hours=daily_shift.get("night_shift_hours", Decimal("0")),
                     # Payment breakdown
@@ -763,11 +772,12 @@ class PayrollService:
                         else daily_shift.get("overtime_150_pay", Decimal("0"))
                         * Decimal("0.333")
                     ),
-                    bonus_sabbath_overtime_pay_1=daily_shift.get(
-                        "sabbath_overtime_175_pay", Decimal("0")
+                    # Premium day overtime payments (Sabbath OR Holiday)
+                    bonus_premium_day_overtime_pay_1=daily_shift.get(
+                        "premium_day_overtime_175_pay", Decimal("0")
                     ),
-                    bonus_sabbath_overtime_pay_2=daily_shift.get(
-                        "sabbath_overtime_200_pay", Decimal("0")
+                    bonus_premium_day_overtime_pay_2=daily_shift.get(
+                        "premium_day_overtime_200_pay", Decimal("0")
                     ),
                     # Aggregated payment fields
                     base_pay=daily_shift.get("base_pay", Decimal("0")),
@@ -806,6 +816,42 @@ class PayrollService:
         ).delete()
 
         # Collect unique days that qualify for compensatory time
+        import calendar
+        from datetime import date, datetime, time, timedelta
+
+        import pytz
+
+        israel_tz = pytz.timezone("Asia/Jerusalem")
+        year = context["year"]
+        month = context["month"]
+        first_day = date(year, month, 1)
+        last_day = date(year, month, calendar.monthrange(year, month)[1])
+
+        period_holidays = list(
+            Holiday.objects.filter(
+                date__gte=first_day - timedelta(days=1),
+                date__lte=last_day + timedelta(days=1),
+                is_holiday=True,
+            )
+        )
+
+        holiday_intervals = []
+        for h in period_holidays:
+            h_start = (
+                h.start_time
+                if h.start_time is not None
+                else israel_tz.localize(datetime.combine(h.date, time.min))
+            )
+            h_end = (
+                h.end_time
+                if h.end_time is not None
+                else israel_tz.localize(
+                    datetime.combine(h.date + timedelta(days=1), time.min)
+                )
+            )
+            if h_start < h_end:
+                holiday_intervals.append((h_start, h_end))
+
         days_to_earn = set()
 
         for log in work_logs:
@@ -814,14 +860,21 @@ class PayrollService:
             # Check if Saturday (Shabbat)
             is_saturday = work_date.weekday() == 5
 
-            # Check if holiday in database
-            is_holiday = Holiday.objects.filter(
-                date=work_date, is_holiday=True
-            ).exists()
+            # Check if shift actually overlaps with any holiday interval [start_time, end_time)
+            if log.check_out:
+                overlaps_holiday = any(
+                    max(log.check_in, h_start) < min(log.check_out, h_end)
+                    for h_start, h_end in holiday_intervals
+                )
+            else:
+                overlaps_holiday = any(
+                    h_start <= log.check_in < h_end
+                    for h_start, h_end in holiday_intervals
+                )
 
             if is_saturday:
                 days_to_earn.add((work_date, "shabbat"))
-            elif is_holiday:
+            elif overlaps_holiday:
                 days_to_earn.add((work_date, "holiday"))
 
         # Bulk create compensatory days

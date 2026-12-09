@@ -43,4 +43,5 @@ numpy==2.2.3
 opencv-python-headless==4.11.0.86  # Headless version for Docker
 Pillow==11.1.0
 celery==5.3.4
+kombu==5.4.2
 cryptography==44.0.1

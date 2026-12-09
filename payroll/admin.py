@@ -128,9 +128,9 @@ class DailyPayrollCalculationAdmin(admin.ModelAdmin):
         "regular_hours",
         "overtime_hours_1",
         "overtime_hours_2",
-        "sabbath_regular_hours",
-        "sabbath_overtime_hours_1",
-        "sabbath_overtime_hours_2",
+        "premium_day_regular_hours",
+        "premium_day_overtime_hours_1",
+        "premium_day_overtime_hours_2",
         "is_holiday",
         "is_sabbath",
     )
@@ -153,9 +153,9 @@ class DailyPayrollCalculationAdmin(admin.ModelAdmin):
                 "fields": (
                     ("regular_hours", "overtime_hours_1", "overtime_hours_2"),
                     (
-                        "sabbath_regular_hours",
-                        "sabbath_overtime_hours_1",
-                        "sabbath_overtime_hours_2",
+                        "premium_day_regular_hours",
+                        "premium_day_overtime_hours_1",
+                        "premium_day_overtime_hours_2",
                     ),
                     "night_hours",
                 )
@@ -174,7 +174,10 @@ class DailyPayrollCalculationAdmin(admin.ModelAdmin):
                         "bonus_overtime_pay_1",
                         "bonus_overtime_pay_2",
                     ),
-                    ("bonus_sabbath_overtime_pay_1", "bonus_sabbath_overtime_pay_2"),
+                    (
+                        "bonus_premium_day_overtime_pay_1",
+                        "bonus_premium_day_overtime_pay_2",
+                    ),
                     "total_pay",
                 ),
                 "classes": ("collapse",),

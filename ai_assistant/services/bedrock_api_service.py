@@ -69,11 +69,12 @@ def invoke_ai_explainer_lambda(
     simple_salary_data = _transform_for_lambda(salary_data, period)
 
     # 3. Format payload for Lambda
+    # IMPORTANT: Spread salary data to top level for Lambda to access directly
     payload = {
         "user_id": employee_id,
         "query": query_text,
-        "salary_details": simple_salary_data,
         "language": language,
+        **simple_salary_data,  # Unpack all salary data to top level
     }
 
     try:
@@ -182,22 +183,39 @@ def _parse_success_response(response: requests.Response) -> Dict[str, Any]:
 
 def _transform_for_lambda(data: Dict[str, Any], period: str) -> Dict[str, Any]:
     """
-    Transform complex salary data to simple format expected by Lambda.
+    Transform salary data to format expected by Lambda with RAW work logs.
+
+    Instead of pre-calculated components, we send raw work log data
+    and let the AI analyze and calculate based on Israeli labor laws.
 
     Lambda expects:
     {
-        "employee_name": "Yosef Abramov",
-        "base_hourly_rate": "120 Shekels per hour",
-        "shabbat_hours": 14.4,
-        "multiplier": "x1.50",
-        "calculated_amount": "2550.1 Shekels",
-        "period": "2025-11"
+        "employee_name": "Maya Shechter",
+        "base_hourly_rate": "140.00 Shekels per hour",
+        "period": "2025-11-07",
+        "expected_total_amount": "1622.25 Shekels",
+        "work_logs": [
+            {
+                "date": "2025-11-07",
+                "check_in": "2025-11-07T08:00:00+02:00",
+                "check_out": "2025-11-07T17:00:00+02:00",
+                "hours_worked": 8.6
+            }
+        ],
+        "shabbat_times": {
+            "2025-11-08": {
+                "candle_lighting": "2025-11-08T16:30:00+02:00",
+                "havdalah": "2025-11-08T17:45:00+02:00"
+            }
+        }
     }
     """
     employee_info = data.get("employee_info", {})
-    summary = data.get("summary", {})
     rates = data.get("rates", {})
     earnings = data.get("earnings", {})
+    raw_work_logs = data.get("raw_work_logs", [])
+    shabbat_info = data.get("shabbat_info", {})
+    holiday_info = data.get("holiday_info", {})
 
     # Get calculation type and rates
     calculation_type = rates.get("calculation_type", "hourly")
@@ -216,12 +234,7 @@ def _transform_for_lambda(data: Dict[str, Any], period: str) -> Dict[str, Any]:
     else:
         base_rate_str = f"{base_rate:.2f} Shekels per hour"
 
-    # Get shabbat hours
-    shabbat_hours = summary.get("shabbat_hours", 0)
-    if hasattr(shabbat_hours, "__float__"):
-        shabbat_hours = float(shabbat_hours)
-
-    # Get total gross
+    # Get total gross (for AI to compare with its calculation)
     total_gross = earnings.get("total_gross", 0)
     if hasattr(total_gross, "__float__"):
         total_gross = float(total_gross)
@@ -248,67 +261,44 @@ def _transform_for_lambda(data: Dict[str, Any], period: str) -> Dict[str, Any]:
     except Exception:
         pass
 
-    # Build pay_components array for Lambda
-    regular_hours = float(summary.get("regular_hours", 0))
-    ot_125_hours = float(summary.get("overtime_125_hours", 0))
-    ot_150_hours = float(summary.get("overtime_150_hours", 0))
+    # Format Shabbat times for easier AI consumption
+    shabbat_times = {}
+    for date_str, info in shabbat_info.items():
+        shabbat_times[date_str] = {
+            "date": info["date"],
+            "name": info["name"],
+            "candle_lighting": info["start_time"],
+            "havdalah": info["end_time"],
+        }
 
-    pay_components = []
-
-    # Regular hours
-    if regular_hours > 0:
-        pay_components.append(
-            {
-                "type": "REGULAR",
-                "hours": regular_hours,
-                "multiplier": 1.0,
-                "amount": round(regular_hours * base_rate, 2),
-            }
-        )
-
-    # Overtime 125%
-    if ot_125_hours > 0:
-        pay_components.append(
-            {
-                "type": "DAILY_OVERTIME_1",
-                "hours": ot_125_hours,
-                "multiplier": 1.25,
-                "amount": round(ot_125_hours * base_rate * 1.25, 2),
-            }
-        )
-
-    # Overtime 150%
-    if ot_150_hours > 0:
-        pay_components.append(
-            {
-                "type": "DAILY_OVERTIME_2",
-                "hours": ot_150_hours,
-                "multiplier": 1.5,
-                "amount": round(ot_150_hours * base_rate * 1.5, 2),
-            }
-        )
-
-    # Shabbat hours
-    if shabbat_hours > 0:
-        pay_components.append(
-            {
-                "type": "SHABBAT",
-                "hours": shabbat_hours,
-                "multiplier": 1.5,
-                "amount": round(shabbat_hours * base_rate * 1.5, 2),
-            }
-        )
-
-    total_hours = regular_hours + ot_125_hours + ot_150_hours + shabbat_hours
+    # Format Holiday info for easier AI consumption
+    holiday_times = {}
+    for date_str, info in holiday_info.items():
+        holiday_times[date_str] = {
+            "date": info["date"],
+            "name": info["name"],
+            "start_time": info["start_time"],
+            "end_time": info["end_time"],
+        }
 
     return {
         "employee_name": employee_info.get("name", "Employee"),
         "calculation_type": calculation_type,
         "base_hourly_rate": base_rate_str,
+        "base_hourly_rate_numeric": base_rate,
         "period": period_formatted,
-        "total_amount": f"{total_gross:.2f} Shekels",
-        "total_hours": total_hours,
-        "pay_components": pay_components,
+        "expected_total_amount": f"{total_gross:.2f} Shekels",
+        "expected_total_numeric": total_gross,
+        "work_logs": raw_work_logs,
+        "shabbat_times": shabbat_times,
+        "holiday_info": holiday_times,
+        "labor_law_notes": {
+            "overtime_first_2h": "125% (1.25x base rate)",
+            "overtime_after_2h": "150% (1.5x base rate)",
+            "shabbat_regular": "150% (1.5x base rate)",
+            "shabbat_overtime_first_2h": "175% (1.75x base rate)",
+            "shabbat_overtime_after_2h": "200% (2.0x base rate)",
+        },
     }
 
 

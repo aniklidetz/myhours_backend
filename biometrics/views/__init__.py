@@ -47,7 +47,6 @@ from .status_views import (
     biometric_stats,
     get_biometric_status,
     test_endpoint,
-    verify_face,
 )
 
 # Export all view functions for backward compatibility
@@ -66,7 +65,6 @@ __all__ = [
     "test_endpoint",
     "biometric_stats",
     "get_biometric_status",
-    "verify_face",
     # Models for test compatibility
     "BiometricAttempt",
     "BiometricLog",

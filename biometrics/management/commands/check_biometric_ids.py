@@ -25,10 +25,10 @@ class Command(BaseCommand):
 
         self.stdout.write("Checking biometric ID consistency...")
 
-        # Initialize MongoDB service
-        mongodb_service = MongoBiometricRepository()
+        # Initialize MongoDB repository
+        mongo_repo = MongoBiometricRepository()
 
-        if mongodb_service.collection is None:
+        if mongo_repo.collection is None:
             self.stdout.write(self.style.ERROR("MongoDB not available"))
             return
 
@@ -44,9 +44,7 @@ class Command(BaseCommand):
             user = employee.user
 
             # Get MongoDB data
-            mongo_data = mongodb_service.collection.find_one(
-                {"employee_id": employee.id}
-            )
+            mongo_data = mongo_repo.collection.find_one({"employee_id": employee.id})
 
             self.stdout.write(
                 f"\nEmployee: {employee.get_full_name()} (ID: {employee.id})"
@@ -82,9 +80,7 @@ class Command(BaseCommand):
 
                 # Check if document exists under user.id
                 if user.id != employee.id:
-                    wrong_doc = mongodb_service.collection.find_one(
-                        {"employee_id": user.id}
-                    )
+                    wrong_doc = mongo_repo.collection.find_one({"employee_id": user.id})
                     if wrong_doc:
                         self.stdout.write(
                             self.style.WARNING(
@@ -114,7 +110,7 @@ class Command(BaseCommand):
             for mismatch in mismatches:
                 try:
                     # Update MongoDB document
-                    result = mongodb_service.collection.update_one(
+                    result = mongo_repo.collection.update_one(
                         {"_id": mismatch["mongo_doc_id"]},
                         {"$set": {"employee_id": mismatch["correct_id"]}},
                     )

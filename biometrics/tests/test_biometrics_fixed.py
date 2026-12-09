@@ -23,8 +23,6 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from biometrics.services.biometrics import BiometricService
-from biometrics.services.face_recognition_service import FaceRecognitionService
 from tests.base import BaseAPITestCase, UnauthenticatedAPITestCase
 from users.models import Employee
 from worktime.models import WorkLog
@@ -145,149 +143,6 @@ class BiometricTestImageGenerator:
         )
 
 
-@skip_if_no_cv2
-class BiometricServiceTest(TestCase):
-    """Test cases for BiometricService"""
-
-    def setUp(self):
-        self.employee = Employee.objects.create(
-            first_name="John",
-            last_name="Doe",
-            email="john.doe@example.com",
-            employment_type="hourly",
-        )
-
-    @patch("biometrics.services.mongodb_repository.settings")
-    def test_get_collection(self, mock_settings):
-        """Test getting MongoDB collection when not in test mode"""
-        # Mock MongoDB collection
-        mock_collection = MagicMock()
-        mock_mongo_db = MagicMock()
-        mock_mongo_db.__getitem__.return_value = mock_collection
-
-        mock_settings.MONGO_CLIENT = MagicMock()
-        mock_settings.MONGO_DB = mock_mongo_db
-
-        # Mock getattr to ensure TESTING returns False
-        def mock_getattr(obj, name, default=None):
-            if name == "TESTING":
-                return False
-            return default
-
-        # Mock hasattr to ensure GITHUB_ACTIONS returns False
-        def mock_hasattr(obj, name):
-            if name == "GITHUB_ACTIONS":
-                return False
-            return hasattr(obj, name)
-
-        from biometrics.services.mongodb_repository import MongoBiometricRepository
-
-        # Mock all test detection mechanisms
-        with patch(
-            "biometrics.services.mongodb_repository.getattr", side_effect=mock_getattr
-        ):
-            with patch(
-                "biometrics.services.mongodb_repository.hasattr",
-                side_effect=mock_hasattr,
-            ):
-                with patch("os.environ.get", return_value=None):
-                    with patch("sys.argv", ["manage.py", "runserver"]):
-                        repo = MongoBiometricRepository()
-
-        # In non-test mode, the connection should be established
-        self.assertIsNotNone(repo.collection)
-
-    @patch(
-        "biometrics.services.mongodb_repository.MongoBiometricRepository.save_face_embeddings"
-    )
-    def test_save_face_encoding(self, mock_save_embeddings):
-        """Test saving face encodings"""
-        # Mock successful save
-        mock_save_embeddings.return_value = "abc123"
-
-        # Test face encodings
-        test_embeddings = [
-            {
-                "vector": [0.1] * 128,
-                "quality_score": 0.85,
-                "confidence": 0.9,
-                "created_at": "2025-08-06T20:00:00Z",
-            }
-        ]
-
-        from biometrics.services.mongodb_repository import MongoBiometricRepository
-
-        repo = MongoBiometricRepository()
-        result = repo.save_face_embeddings(
-            employee_id=self.employee.id, embeddings=test_embeddings
-        )
-
-        self.assertEqual(result, "abc123")
-        mock_save_embeddings.assert_called_once_with(
-            employee_id=self.employee.id, embeddings=test_embeddings
-        )
-
-
-@skip_if_no_cv2
-class FaceRecognitionServiceTest(TestCase):
-    """Test cases for FaceRecognitionService"""
-
-    def setUp(self):
-        self.image_generator = BiometricTestImageGenerator()
-
-    def test_decode_image_high_quality(self):
-        """Test decoding high quality base64 image"""
-        test_image_base64 = self.image_generator.create_high_quality_image()
-
-        result = FaceRecognitionService.decode_image(test_image_base64)
-
-        self.assertIsNotNone(result)
-        self.assertEqual(
-            len(result.shape), 3
-        )  # Should be 3D array (height, width, channels)
-        self.assertGreater(result.shape[0], 50)  # Should be reasonably sized
-        self.assertGreater(result.shape[1], 50)
-
-    def test_decode_image_invalid(self):
-        """Test decoding invalid base64 data"""
-        invalid_base64 = "invalid_base64_data"
-
-        result = FaceRecognitionService.decode_image(invalid_base64)
-
-        self.assertIsNone(result)
-
-    @patch(
-        "biometrics.services.face_recognition_service.FaceRecognitionService.FACE_CASCADE"
-    )
-    def test_extract_face_features_with_face(self, mock_cascade):
-        """Test extracting face features when face is detected"""
-        # Mock face detection to find a face
-        mock_cascade.detectMultiScale.return_value = [(50, 50, 100, 100)]
-
-        # Create test image
-        test_image = np.zeros((200, 200, 3), dtype=np.uint8)
-
-        result = FaceRecognitionService.extract_face_features(test_image)
-
-        self.assertIsNotNone(result)
-        # Should return 100x100 face ROI
-        self.assertEqual(result.shape, (100, 100))
-
-    @patch(
-        "biometrics.services.face_recognition_service.FaceRecognitionService.FACE_CASCADE"
-    )
-    def test_extract_face_features_no_face(self, mock_cascade):
-        """Test extracting face features when no face is detected"""
-        # Mock face detection to find no faces
-        mock_cascade.detectMultiScale.return_value = []
-
-        test_image = np.zeros((200, 200, 3), dtype=np.uint8)
-
-        result = FaceRecognitionService.extract_face_features(test_image)
-
-        self.assertIsNone(result)
-
-
 class BiometricAPITest(BaseAPITestCase):
     """Test cases for biometric API endpoints with proper test images"""
 
@@ -301,50 +156,48 @@ class BiometricAPITest(BaseAPITestCase):
         # Low quality test image that should fail quality checks
         self.low_quality_image = self.image_generator.create_low_quality_image()
 
-    @unittest.skip("MongoDB integration required - skipping for CI/CD")
-    @patch(
-        "biometrics.services.mongodb_repository.MongoBiometricRepository.save_face_embeddings"
-    )
+    @override_settings(ENABLE_BIOMETRIC_MOCK=False)
     @patch(
         "biometrics.services.enhanced_biometric_service.enhanced_biometric_service.register_biometric"
     )
-    @patch(
-        "biometrics.services.face_processor.face_processor.process_registration_image"
-    )
+    @patch("biometrics.services.face_processor.face_processor.process_images")
     def test_face_registration_success(
-        self, mock_process_image, mock_register_biometric, mock_save_embeddings
+        self, mock_process_images, mock_register_biometric
     ):
         """Test successful face registration with high quality image"""
-        # Mock MongoDB save
-        mock_save_embeddings.return_value = "test_mongo_id_123"
-
-        # Mock successful image processing
-        mock_process_image.return_value = {
+        # The view processes images via face_processor.process_images
+        mock_process_images.return_value = {
             "success": True,
-            "face_encoding": [0.1] * 128,  # Full 128-dimensional encoding
-            "quality_score": 0.85,
-            "confidence": 0.9,
+            "encodings": [[0.1] * 128],
+            "processed_count": 1,
+            "successful_count": 1,
+            "results": [
+                {"success": True, "encoding": [0.1] * 128, "processing_time_ms": 50}
+            ],
         }
 
         # Mock successful biometric registration
         from biometrics.models import BiometricProfile
 
-        mock_profile = BiometricProfile(
+        mock_register_biometric.return_value = BiometricProfile(
             employee_id=self.employee.id,
             is_active=True,
             embeddings_count=1,
             mongodb_id="test_mongo_id_123",
         )
-        mock_register_biometric.return_value = mock_profile
 
         url = reverse("biometrics:register")
-        data = {"employee_id": self.employee.id, "image": self.high_quality_image}
+        data = {
+            "employee_id": self.employee.id,
+            "image": f"data:image/png;base64,{self.high_quality_image}",
+        }
 
         response = self.client.post(url, data, format="json")
 
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertTrue(response.data["success"])
         self.assertIn("Face registration completed", response.data["message"])
+        mock_register_biometric.assert_called_once()
 
     @override_settings(ENABLE_BIOMETRIC_MOCK=False)
     def test_face_registration_low_quality_image(self):
@@ -358,22 +211,16 @@ class BiometricAPITest(BaseAPITestCase):
         # Should get image quality error
         self.assertTrue("image" in response.data or "error" in response.data)
 
-    @unittest.skip("MongoDB integration required - skipping for CI/CD")
-    @patch(
-        "biometrics.services.mongodb_repository.MongoBiometricRepository.find_matching_employee"
-    )
-    @patch(
-        "biometrics.services.enhanced_biometric_service.enhanced_biometric_service.verify_biometric"
-    )
+    @override_settings(ENABLE_BIOMETRIC_MOCK=False)
+    @patch("biometrics.views.mongo_biometric_repository.get_all_active_embeddings")
     @patch("biometrics.services.face_processor.face_processor.find_matching_employee")
     def test_face_recognition_check_in_success(
-        self, mock_find_matching, mock_verify_biometric, mock_mongo_find
+        self, mock_find_matching, mock_get_embeddings
     ):
-        """Test successful face recognition check-in"""
-        # Mock MongoDB find
-        mock_mongo_find.return_value = (self.employee.id, 0.9)
-
-        # Mock successful face matching
+        """Test successful face recognition check-in (real recognition path, mocked engine)"""
+        mock_get_embeddings.return_value = [
+            (self.employee.id, [{"vector": [0.1] * 128}])
+        ]
         mock_find_matching.return_value = {
             "success": True,
             "employee_id": self.employee.id,
@@ -381,22 +228,18 @@ class BiometricAPITest(BaseAPITestCase):
             "processing_time_ms": 50,
         }
 
-        # Mock successful biometric verification
-        mock_verify_biometric.return_value = (self.employee.id, 0.9)
-
         url = reverse("biometrics:face-check-in")
-        data = {"image": self.high_quality_image, "location": "Office"}
+        data = {
+            "image": f"data:image/png;base64,{self.high_quality_image}",
+            "location": "Office",
+        }
 
         response = self.client.post(url, data, format="json")
 
-        # Debug: Print response details if test fails
-        if response.status_code != status.HTTP_201_CREATED:
-            print(f"❌ Expected 201, got {response.status_code}")
-            print(f"📋 Response data: {response.data}")
-
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertTrue(response.data["success"])
         self.assertEqual(response.data["employee_id"], self.employee.id)
+        mock_find_matching.assert_called_once()
 
     @override_settings(ENABLE_BIOMETRIC_MOCK=True)
     @patch(

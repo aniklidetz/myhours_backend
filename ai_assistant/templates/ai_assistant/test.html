@@ -93,20 +93,19 @@
     <div class="card">
         <label for="employee">Select Employee:</label>
         <select id="employee" onchange="updateEmployeeInfo()">
-            <option value="13" data-name="Yosef Abramov" data-rate="120 NIS/hr">Yosef Abramov (Hourly - 120 NIS/hr)</option>
-            <option value="14" data-name="Dana Azulay" data-rate="95 NIS/hr">Dana Azulay (Hourly - 95 NIS/hr)</option>
-            <option value="15" data-name="Itai Shapiro" data-rate="110 NIS/hr">Itai Shapiro (Hourly - 110 NIS/hr)</option>
-            <option value="17" data-name="Yael Bar-On" data-rate="180 NIS/hr">Yael Bar-On (Hourly - 180 NIS/hr)</option>
-            <option value="19" data-name="Maya Shechter" data-rate="140 NIS/hr">Maya Shechter (Hourly - 140 NIS/hr)</option>
-            <option value="20" data-name="Omer Klein" data-rate="45 NIS/hr">Omer Klein (Hourly - 45 NIS/hr)</option>
-            <option value="11" data-name="Leah Ben-Ami" data-rate="25,000 NIS/mo">Leah Ben-Ami (Monthly - 25,000 NIS)</option>
-            <option value="12" data-name="Noam Peretz" data-rate="22,000 NIS/mo">Noam Peretz (Monthly - 22,000 NIS)</option>
-            <option value="16" data-name="Elior Weisman" data-rate="25,000 NIS/mo">Elior Weisman (Monthly - 25,000 NIS)</option>
-            <option value="18" data-name="Gilad Friedman" data-rate="16,000 NIS/mo">Gilad Friedman (Monthly - 16,000 NIS)</option>
+            {% for emp in employees %}
+            <option value="{{ emp.id }}" data-name="{{ emp.name }}" data-rate="{{ emp.rate_display }}">
+                {{ emp.name }} ({{ emp.calculation_type }} - {{ emp.rate_display }})
+            </option>
+            {% endfor %}
         </select>
 
         <div class="employee-info" id="employeeInfo">
-            Selected: <strong>Yosef Abramov</strong> | Rate: 120 NIS/hour | Token: b6ff14...
+            {% if employees %}
+            Selected: <strong>{{ employees.0.name }}</strong> | Rate: {{ employees.0.rate_display }} | Token: {{ employees.0.token|slice:":8" }}...
+            {% else %}
+            No employees available
+            {% endif %}
         </div>
 
         <label for="periodType">Period Type:</label>
@@ -148,16 +147,9 @@
     <script>
         // Employee tokens (loaded from database)
         const employeeTokens = {
-            '11': 'f62b05a6e015d2eb9810f65cdad7e6a26e4be415',
-            '12': '7696d94f566322a115d9612bf2c01f3c360576a3',
-            '13': 'b6ff141e026d78646dfe71ab4ae4b0ba57ef5cd8',
-            '14': 'ca82adbef4632e0afd0ccca76dad37caca0b2c11',
-            '15': '5f800056260860b4a69d32cf3978829dfb791eba',
-            '16': 'f2e4bbb78faca6220a740ca9e56085e23f3574d4',
-            '17': '009d17452b9089c5d52fb703f7865bce1f0537f1',
-            '18': 'd7b007addc5c99f2945d2a39ff0c2cd8fb493a1a',
-            '19': '60d8c80ebaf1f49eba6ccc739e27449f295872cb',
-            '20': '97d157a09d876427b6ae8a698dc9593c94687159'
+            {% for emp in employees %}
+            '{{ emp.id }}': '{{ emp.token }}'{% if not forloop.last %},{% endif %}
+            {% endfor %}
         };
 
         function updateEmployeeInfo() {

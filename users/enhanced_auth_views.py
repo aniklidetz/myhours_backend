@@ -21,7 +21,6 @@ try:
 except ImportError:
     face_processor = None
 from biometrics.services.mongodb_repository import mongo_biometric_repository
-from biometrics.services.mongodb_service import get_mongodb_service
 
 from .authentication import DeviceTokenAuthentication
 from .permissions import BiometricVerificationRequired, IsEmployeeOrAbove
@@ -344,7 +343,7 @@ def biometric_verification(request):
         device_token = request.device_token
 
         # Get all active embeddings for matching
-        all_embeddings = get_mongodb_service().get_all_active_embeddings()
+        all_embeddings = mongo_biometric_repository.get_all_active_embeddings()
         if not all_embeddings:
             return Response(
                 {

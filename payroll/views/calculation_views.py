@@ -95,9 +95,9 @@ def daily_payroll_calculations(request):
                         calc.regular_hours
                         + calc.overtime_hours_1
                         + calc.overtime_hours_2
-                        + calc.sabbath_regular_hours
-                        + calc.sabbath_overtime_hours_1
-                        + calc.sabbath_overtime_hours_2
+                        + calc.premium_day_regular_hours
+                        + calc.premium_day_overtime_hours_1
+                        + calc.premium_day_overtime_hours_2
                     ),
                     "base_pay": float(calc.base_pay),
                     "bonus_pay": float(calc.bonus_pay),

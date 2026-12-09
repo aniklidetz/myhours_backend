@@ -553,7 +553,7 @@ class TestEnhancedStrategyIntegration:
         }
 
         with patch(
-            "payroll.services.strategies.enhanced.get_shabbat_times",
+            "integrations.services.unified_shabbat_service.get_shabbat_times",
             return_value=mock_shabbat_times,
         ):
             result = strategy._calculate_hourly_employee(

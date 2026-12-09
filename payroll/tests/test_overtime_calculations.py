@@ -279,17 +279,12 @@ class OvertimeCalculationTest(PayrollTestMixin, TestCase):
         context = make_context(self.hourly_employee, 2025, 7)
         result = self.payroll_service.calculate(context, CalculationStrategy.ENHANCED)
 
-        # Should have 8.6 regular + 1.4 overtime hours
+        # Should have 8.6 regular + 1.4 overtime hours (shift ends before Shabbat starts)
         regular_hours = result.get("regular_hours", 0)
         overtime_hours = result.get("overtime_hours", 0)
 
-        # TODO: Fix calculation strategy - currently returning 0 hours despite having work logs
-        # Expected: 8.6 regular + 1.4 overtime = 10.0 total
-        # Actual: Getting error fallback with 0 values
-        if float(regular_hours) == 0:
-            self.skipTest(
-                "PayrollService returning error fallback - calculation strategy needs debugging"
-            )
+        self.assertAlmostEqual(float(regular_hours), 8.6, places=1)
+        self.assertEqual(float(result.get("shabbat_hours", 0)), 0.0)
         self.assertAlmostEqual(float(overtime_hours), 1.4, places=1)
         # Check total hours
         total_hours = result.get("total_hours", 0)

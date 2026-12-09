@@ -2,8 +2,6 @@
 Payroll list views for displaying employee payroll data with pagination and filtering.
 """
 
-import calendar
-import logging
 from datetime import date
 
 from rest_framework import status
@@ -12,17 +10,15 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from django.db import DatabaseError, OperationalError
-from django.db.models import Prefetch, Q
+from django.db.models import Q
 
 # Import from parent module to make test mocking work correctly
 # (tests patch payroll.views.get_user_employee_profile and payroll.views.logger)
 from payroll import views as payroll_views
 from users.models import Employee
-from worktime.models import WorkLog
 
 from ..models import MonthlyPayrollSummary
 from ..services.contracts import CalculationContext
-from ..services.enums import CalculationStrategy, EmployeeType
 from ..services.payroll_service import PayrollService
 
 # Use the logger from payroll.views for test compatibility
@@ -162,11 +158,6 @@ def payroll_list(request):
             current_date = date.today()
 
         payroll_data = []
-
-        # Get all work logs for the month in a single query
-        start_date = date(current_date.year, current_date.month, 1)
-        _, last_day = calendar.monthrange(current_date.year, current_date.month)
-        end_date = date(current_date.year, current_date.month, last_day)
 
         # Try to get pre-calculated data from DB first, then calculate
 
@@ -349,12 +340,16 @@ def payroll_list(request):
                 )
 
             except Exception as e:
+                # PayrollService itself is unavailable (per-employee errors are handled above).
+                # Return an explicit error instead of silently serving an empty payroll.
+                from core.logging_utils import err_tag
+
                 logger.error(
-                    f"New PayrollService failed, falling back to legacy calculation: {e}"
+                    f"PayrollService unavailable in payroll_list: {err_tag(e)}"
                 )
-                # Fallback to legacy logic
-                payroll_data = _legacy_payroll_calculation(
-                    employees, current_date, start_date, end_date
+                return Response(
+                    {"detail": "Payroll calculation service is unavailable"},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
                 )
 
         # Calculate pagination metadata
@@ -411,163 +406,3 @@ def payroll_list(request):
             {"detail": "Unable to process the request"},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
-
-
-def _legacy_payroll_calculation(employees, current_date, start_date, end_date):
-    """
-    Legacy fallback calculation (original logic)
-    """
-    # Prefetch all work logs for all employees with a single query
-    employees = employees.prefetch_related(
-        Prefetch(
-            "work_logs",
-            queryset=WorkLog.objects.filter(
-                check_out__isnull=False,
-                check_in__date__gte=start_date,
-                check_in__date__lte=end_date,
-            ),
-            to_attr="filtered_work_logs",
-        )
-    )
-
-    payroll_data = []
-
-    # Fast calculation without external APIs
-    for employee in employees:
-        try:
-            salary = employee.salary_info
-            payroll_views.logger.info(
-                "Processing employee",
-                extra={
-                    "employee_id": getattr(employee, "id", None),
-                    "action": "payroll_processing",
-                },
-            )
-
-            # Use prefetched data instead of separate query
-            work_logs = employee.filtered_work_logs
-
-            # Fast calculation
-            total_hours = float(sum(log.get_total_hours() for log in work_logs))
-            worked_days = work_logs.values("check_in__date").distinct().count()
-            work_sessions = work_logs.count()
-
-            payroll_views.logger.info(
-                f"  Work logs: {work_sessions}, Hours: {total_hours}, Days: {worked_days}"
-            )
-
-            # Fast salary calculation without external APIs for list view
-            if salary.calculation_type == "hourly":
-                # Use enhanced service in fast mode
-
-                try:
-                    employee_type = (
-                        EmployeeType.HOURLY
-                        if salary.calculation_type == "hourly"
-                        else EmployeeType.MONTHLY
-                    )
-                    context = CalculationContext(
-                        employee_id=employee.id,
-                        year=current_date.year,
-                        month=current_date.month,
-                        user_id=1,  # System user for fallback
-                        employee_type=employee_type,
-                        fast_mode=True,
-                    )
-                    payroll_service = PayrollService()
-                    result = payroll_service.calculate(
-                        context, CalculationStrategy.ENHANCED
-                    )
-                    estimated_salary = float(result.get("total_salary", 0))
-                    payroll_views.logger.info(
-                        "Enhanced calculation completed",
-                        extra={
-                            "employee_id": getattr(employee, "id", None),
-                            "action": "enhanced_calc",
-                            "calculation_type": "enhanced_fast",
-                        },
-                    )
-                except Exception as e:
-                    payroll_views.logger.warning(
-                        "Enhanced calculation failed, using fallback",
-                        extra={
-                            "employee_id": getattr(employee, "id", None),
-                            "action": "calc_fallback",
-                            "error_type": type(e).__name__,
-                        },
-                    )
-                    base_rate = float(salary.hourly_rate or 0)
-                    estimated_salary = (
-                        total_hours * base_rate * 1.3
-                    )  # Approximate estimate with bonuses
-            else:
-                # For monthly employees, use PayrollService for proper calculation
-                try:
-                    context = CalculationContext(
-                        employee_id=employee.id,
-                        year=current_date.year,
-                        month=current_date.month,
-                        user_id=1,  # System user for fallback
-                        fast_mode=True,
-                    )
-                    service = PayrollService()
-                    result = service.calculate(context)
-                    estimated_salary = float(result.get("total_salary", 0))
-                    payroll_views.logger.info(
-                        "Monthly calculation completed via PayrollService",
-                        extra={
-                            "employee_id": getattr(employee, "id", None),
-                            "action": "monthly_calc",
-                            "calculation_type": "monthly_proportional",
-                        },
-                    )
-                except Exception as e:
-                    payroll_views.logger.warning(
-                        "Monthly calculation failed, using base salary",
-                        extra={
-                            "employee_id": getattr(employee, "id", None),
-                            "action": "monthly_fallback",
-                            "error_type": type(e).__name__,
-                        },
-                    )
-                    estimated_salary = float(salary.base_salary or 0)
-
-            employee_data = {
-                "id": employee.id,
-                "employee": {
-                    "id": employee.id,
-                    "name": employee.get_full_name(),
-                    "email": employee.email,
-                    "role": employee.role,
-                },
-                "calculation_type": salary.calculation_type,
-                "currency": salary.currency,
-                "total_salary": estimated_salary,
-                "total_hours": total_hours,
-                "worked_days": worked_days,
-                "work_sessions": work_sessions,
-                "period": f"{current_date.year}-{current_date.month:02d}",
-                "status": "active",
-            }
-
-            payroll_data.append(employee_data)
-            payroll_views.logger.info(
-                "Employee added to payroll data",
-                extra={
-                    "employee_id": getattr(employee, "id", None),
-                    "action": "payroll_added",
-                },
-            )
-
-        except Exception as e:
-            logger.error(
-                "Error calculating payroll for employee",
-                extra={
-                    "employee_id": getattr(employee, "id", None),
-                    "action": "payroll_error",
-                    "error_type": type(e).__name__,
-                },
-            )
-            continue
-
-    return payroll_data

@@ -436,24 +436,25 @@ class DailyPayrollCalculation(models.Model):
         help_text="Additional overtime hours at 150%",
     )
     # Sabbath-specific hours
-    sabbath_regular_hours = models.DecimalField(
+    # Premium day hours (Sabbath OR Holiday - same payment rules)
+    # Use is_sabbath and is_holiday flags to distinguish the type
+    premium_day_regular_hours = models.DecimalField(
         max_digits=5,
         decimal_places=2,
         default=Decimal("0"),
-        help_text="Regular hours worked during Sabbath at 150%",
+        help_text="Regular hours on premium days (Sabbath/Holiday) at 150%",
     )
-    # Sabbath-specific overtime hours (higher rates: 175% and 200%)
-    sabbath_overtime_hours_1 = models.DecimalField(
+    premium_day_overtime_hours_1 = models.DecimalField(
         max_digits=5,
         decimal_places=2,
         default=Decimal("0"),
-        help_text="First 2 sabbath overtime hours at 175%",
+        help_text="First 2 premium day overtime hours at 175%",
     )
-    sabbath_overtime_hours_2 = models.DecimalField(
+    premium_day_overtime_hours_2 = models.DecimalField(
         max_digits=5,
         decimal_places=2,
         default=Decimal("0"),
-        help_text="Additional sabbath overtime hours at 200%",
+        help_text="Additional premium day overtime hours at 200%",
     )
     night_hours = models.DecimalField(
         max_digits=5, decimal_places=2, default=Decimal("0")
@@ -478,18 +479,18 @@ class DailyPayrollCalculation(models.Model):
         default=Decimal("0"),
         help_text="Additional overtime hours at 150% - component of bonus_pay",
     )
-    # Sabbath-specific overtime payments
-    bonus_sabbath_overtime_pay_1 = models.DecimalField(
+    # Premium day overtime payments (Sabbath OR Holiday)
+    bonus_premium_day_overtime_pay_1 = models.DecimalField(
         max_digits=10,
         decimal_places=2,
         default=Decimal("0"),
-        help_text="Payment for first 2 sabbath overtime hours at 175% - component of bonus_pay",
+        help_text="Payment for first 2 premium day overtime hours at 175% - component of bonus_pay",
     )
-    bonus_sabbath_overtime_pay_2 = models.DecimalField(
+    bonus_premium_day_overtime_pay_2 = models.DecimalField(
         max_digits=10,
         decimal_places=2,
         default=Decimal("0"),
-        help_text="Payment for additional sabbath overtime hours at 200% - component of bonus_pay",
+        help_text="Payment for additional premium day overtime hours at 200% - component of bonus_pay",
     )
     # New unified payment structure
     base_pay = models.DecimalField(
@@ -569,9 +570,9 @@ class DailyPayrollCalculation(models.Model):
             self.regular_hours
             + self.overtime_hours_1
             + self.overtime_hours_2
-            + self.sabbath_regular_hours
-            + self.sabbath_overtime_hours_1
-            + self.sabbath_overtime_hours_2
+            + self.premium_day_regular_hours
+            + self.premium_day_overtime_hours_1
+            + self.premium_day_overtime_hours_2
         )
 
 
