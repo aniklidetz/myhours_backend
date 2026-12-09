@@ -156,6 +156,7 @@ class BiometricAPITest(BaseAPITestCase):
         # Low quality test image that should fail quality checks
         self.low_quality_image = self.image_generator.create_low_quality_image()
 
+    @override_settings(ENABLE_BIOMETRIC_MOCK=False)
     @patch(
         "biometrics.services.enhanced_biometric_service.enhanced_biometric_service.register_biometric"
     )

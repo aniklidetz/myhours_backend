@@ -3,6 +3,7 @@ Global pytest configuration and fixtures
 """
 
 import json
+from urllib.parse import urlparse
 
 import pytest
 import requests
@@ -45,8 +46,9 @@ def mock_external_holiday_apis(request, monkeypatch):
     original_get = requests.get
 
     def fake_get(url, *args, **kwargs):
-        url = str(url)
-        if "sunrise-sunset.org" in url:
+        url_str = str(url)
+        host = (urlparse(url_str).hostname or "").lower()
+        if host == "api.sunrise-sunset.org":
             day = (kwargs.get("params") or {}).get("date", "2025-01-01")
             # Realistic sunset in UTC: ~19:30 local (IDT) in summer,
             # ~16:45 local (IST) in winter
@@ -61,9 +63,9 @@ def mock_external_holiday_apis(request, monkeypatch):
                     },
                 }
             )
-        if "hebcal.com" in url:
+        if host in ("www.hebcal.com", "hebcal.com"):
             return _json_response({"items": []})
-        return original_get(url, *args, **kwargs)
+        return original_get(url_str, *args, **kwargs)
 
     monkeypatch.setattr(requests, "get", fake_get)
     yield
