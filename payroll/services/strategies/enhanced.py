@@ -398,25 +398,34 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
         self._api_usage["redis_cache_misses"] += 1
         holidays_dict = {}
 
-        # Import date for use throughout method
-        from datetime import date
+        # Import date and timedelta for use throughout method
+        from datetime import date, timedelta
 
-        # 1. Get database holidays
+        # 1. Get database holidays (include ±1 day for cross-midnight / month-boundary shifts)
         first_day = date(self._year, self._month, 1)
         last_day = date(
             self._year, self._month, calendar.monthrange(self._year, self._month)[1]
         )
 
         db_holidays = Holiday.objects.filter(
-            date__gte=first_day, date__lte=last_day, is_holiday=True
-        ).values("date", "name")
+            date__gte=first_day - timedelta(days=1),
+            date__lte=last_day + timedelta(days=1),
+            is_holiday=True,
+        ).values("date", "name", "start_time", "end_time")
 
         for holiday in db_holidays:
-            holidays_dict[holiday["date"]] = {
+            entry = {
                 "name": holiday["name"],
                 "is_paid": True,  # Assume all holidays are paid
                 "source": "database",
             }
+            if holiday.get("start_time") is not None:
+                st = holiday["start_time"]
+                entry["start_time"] = st.isoformat() if hasattr(st, "isoformat") else st
+            if holiday.get("end_time") is not None:
+                et = holiday["end_time"]
+                entry["end_time"] = et.isoformat() if hasattr(et, "isoformat") else et
+            holidays_dict[holiday["date"]] = entry
 
         # 2. Sync with API if not in fast mode
         if not self._fast_mode:
@@ -444,11 +453,26 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
                     # HolidayUtilityService returns Holiday model instances
                     holiday_date = api_holiday.date
                     if holiday_date not in holidays_dict:
-                        holidays_dict[holiday_date] = {
+                        api_entry = {
                             "name": api_holiday.name,
                             "is_paid": True,  # Default to paid since Holiday model doesn't have is_paid field
                             "source": "integrations",
                         }
+                        api_start = getattr(api_holiday, "start_time", None)
+                        api_end = getattr(api_holiday, "end_time", None)
+                        if api_start is not None:
+                            api_entry["start_time"] = (
+                                api_start.isoformat()
+                                if hasattr(api_start, "isoformat")
+                                else api_start
+                            )
+                        if api_end is not None:
+                            api_entry["end_time"] = (
+                                api_end.isoformat()
+                                if hasattr(api_end, "isoformat")
+                                else api_end
+                            )
+                        holidays_dict[holiday_date] = api_entry
             except Exception as e:
                 logger.warning(f"Holiday sync via integrations failed: {e}")
                 self._warnings.append(f"Holiday service unavailable: {e}")
@@ -603,7 +627,7 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
                 + Decimal(str(shift_result.get("holiday_overtime_200_hours", 0)))
             )
             is_sabbath = shift_sabbath_hours > 0
-            is_holiday = shift_holiday_hours > 0 or (work_date in holidays)
+            is_holiday = shift_holiday_hours > 0
 
             # Store daily result for this shift
             daily_results.append(
@@ -781,6 +805,67 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
             daily_results=daily_results,
         )
 
+    @staticmethod
+    def _extract_holiday_intervals(holidays, target_tz, local_tz):
+        """
+        Build timezone-aware [start, end) intervals for all holidays in ``holidays``.
+
+        If a holiday record provides ``start_time`` / ``end_time``, those exact timestamps
+        are used; otherwise the missing boundary falls back to local Israeli midnight
+        [00:00, 24:00) of ``holiday_date`` for backward compatibility.
+        """
+        from datetime import date as date_cls
+        from datetime import datetime, time, timedelta
+
+        intervals = []
+        if not holidays:
+            return intervals
+
+        def _parse_bound(raw_val, default_local_dt):
+            if raw_val is None:
+                dt = default_local_dt
+            elif isinstance(raw_val, str):
+                dt = datetime.fromisoformat(raw_val.replace("Z", "+00:00"))
+            elif isinstance(raw_val, datetime):
+                dt = raw_val
+            else:
+                dt = default_local_dt
+
+            if dt.tzinfo is None:
+                dt = local_tz.localize(dt)
+            if target_tz is not None and dt.tzinfo != target_tz:
+                dt = dt.astimezone(target_tz)
+            return dt
+
+        for raw_date, info in holidays.items():
+            if isinstance(info, dict):
+                if info.get("is_holiday") is False:
+                    continue
+                raw_start = info.get("start_time")
+                raw_end = info.get("end_time")
+            else:
+                if getattr(info, "is_holiday", True) is False:
+                    continue
+                raw_start = getattr(info, "start_time", None)
+                raw_end = getattr(info, "end_time", None)
+
+            h_date = (
+                date_cls.fromisoformat(raw_date)
+                if isinstance(raw_date, str)
+                else raw_date
+            )
+            default_start = local_tz.localize(datetime.combine(h_date, time.min))
+            default_end = local_tz.localize(
+                datetime.combine(h_date + timedelta(days=1), time.min)
+            )
+
+            h_start = _parse_bound(raw_start, default_start)
+            h_end = _parse_bound(raw_end, default_end)
+            if h_start < h_end:
+                intervals.append((h_start, h_end))
+
+        return intervals
+
     def _calculate_shift_critical_points(
         self,
         shift_start_datetime,
@@ -881,6 +966,16 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
         if shift_start_datetime <= sabbath_end <= shift_end_datetime:
             critical_points.append(sabbath_end)
 
+        # Add Holiday boundaries [start_time, end_time) if they intersect with shift
+        holiday_intervals = self._extract_holiday_intervals(
+            holidays, shift_start_datetime.tzinfo, local_tz
+        )
+        for h_start, h_end in holiday_intervals:
+            if shift_start_datetime < h_start < shift_end_datetime:
+                critical_points.append(h_start)
+            if shift_start_datetime < h_end < shift_end_datetime:
+                critical_points.append(h_end)
+
         # Analyze shift-Sabbath intersection for critical points
 
         # Add norm achievement point
@@ -925,10 +1020,11 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
             segment_midpoint = segment_start + (segment_end - segment_start) / 2
             is_in_sabbath = sabbath_start <= segment_midpoint < sabbath_end
 
-            # Check if segment is within a holiday
-            is_in_holiday = False
-            if holidays and segment_midpoint.date() in holidays:
-                is_in_holiday = True
+            # Check if segment is within any holiday interval [start_time, end_time)
+            is_in_holiday = any(
+                h_start <= segment_midpoint < h_end
+                for h_start, h_end in holiday_intervals
+            )
 
             # Determine overtime level based on hours worked so far
             # Use small epsilon to handle floating point precision issues
@@ -1300,7 +1396,7 @@ class EnhancedPayrollStrategy(AbstractPayrollStrategy):
                 + Decimal(str(shift_result.get("holiday_overtime_200_hours", 0)))
             )
             is_sabbath = shift_sabbath_hours > 0
-            is_holiday = shift_holiday_hours > 0 or (work_date in holidays)
+            is_holiday = shift_holiday_hours > 0
 
             # Store daily result for this shift
             daily_results.append(

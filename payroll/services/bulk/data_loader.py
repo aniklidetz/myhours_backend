@@ -250,10 +250,14 @@ class BulkDataLoader:
         first_day = date(year, month, 1)
         last_day = date(year, month, calendar.monthrange(year, month)[1])
 
-        # Single query for all holidays in the month
+        # Single query for all holidays in the month (include ±1 adjacent day for boundary shifts)
+        from datetime import timedelta
+
         holidays = Holiday.objects.filter(
-            date__gte=first_day, date__lte=last_day, is_holiday=True
-        ).values("date", "name")
+            date__gte=first_day - timedelta(days=1),
+            date__lte=last_day + timedelta(days=1),
+            is_holiday=True,
+        ).values("date", "name", "start_time", "end_time")
 
         self._query_count += 1
 
@@ -264,6 +268,8 @@ class BulkDataLoader:
                 name=holiday["name"],
                 is_paid=True,  # Assume all holidays are paid
                 source="database",
+                start_time=holiday.get("start_time"),
+                end_time=holiday.get("end_time"),
             )
             for holiday in holidays
         }

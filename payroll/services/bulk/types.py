@@ -85,6 +85,10 @@ class HolidayData:
     name: str
     is_paid: bool = True
     source: str = "database"
+    is_holiday: bool = True
+    is_shabbat: bool = False
+    start_time: Optional[datetime] = None
+    end_time: Optional[datetime] = None
 
 
 @dataclass
